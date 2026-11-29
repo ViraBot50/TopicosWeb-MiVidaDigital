@@ -1,8 +1,11 @@
-import { useLocation } from 'react-router-dom';
-import { Bell, Sun, Moon, Menu } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Bell, Sun, Moon, Menu, LogOut } from 'lucide-react';
+
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../auth/useAuth';
-import { LogOut } from 'lucide-react';
+import { obtenerContadorNotificaciones } from '../../api/notificaciones';
+import { INTERVALO_VERIFICAR_SESION_MS } from '../../config';
 
 const pageTitles = {
   '/dashboard': 'Dashboard',
@@ -12,14 +15,59 @@ const pageTitles = {
   '/tareas': 'Mis tareas',
   '/informacion': 'Información',
   '/configuracion': 'Configuración',
+  '/notificaciones': 'Notificaciones',
 };
 
 function Header() {
   const location = useLocation();
+  const navigate = useNavigate();
+
   const { theme, toggleTheme } = useTheme();
-  const { cerrarSesion } = useAuth();
+  const { cerrarSesion, estado } = useAuth();
+
+  const [contador, setContador] = useState(0);
 
   const title = pageTitles[location.pathname] || 'MiVida Digital';
+
+  const cargarContador = useCallback(async () => {
+    if (estado !== 'autenticado') return;
+
+    try {
+      const respuesta = await obtenerContadorNotificaciones();
+      setContador(Number(respuesta.no_leidas) || 0);
+    } catch {
+      // Se conserva el último contador si ocurre un error temporal.
+    }
+  }, [estado]);
+
+  useEffect(() => {
+    if (estado !== 'autenticado') {
+      setContador(0);
+      return;
+    }
+
+    cargarContador();
+
+    const intervalo = setInterval(
+      cargarContador,
+      INTERVALO_VERIFICAR_SESION_MS
+    );
+
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') {
+        cargarContador();
+      }
+    };
+
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', cargarContador);
+
+    return () => {
+      clearInterval(intervalo);
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', cargarContador);
+    };
+  }, [estado, cargarContador]);
 
   return (
     <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/90 px-5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90 sm:px-8">
@@ -55,11 +103,18 @@ function Header() {
 
         <button
           type="button"
-          aria-label="Notificaciones"
+          onClick={() => navigate('/notificaciones')}
+          aria-label={`Notificaciones: ${contador} sin leer`}
+          title="Ver notificaciones"
           className="relative rounded-xl border border-slate-200 p-2.5 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <Bell size={19} />
-          <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-950" />
+
+          {contador > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:ring-slate-950">
+              {contador > 99 ? '99+' : contador}
+            </span>
+          )}
         </button>
 
         <button

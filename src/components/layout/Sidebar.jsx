@@ -8,6 +8,7 @@ import {
   UserRound,
   Settings,
   Wallet,
+  CalendarDays,
 } from 'lucide-react';
 
 const menuItems = [
@@ -25,6 +26,11 @@ const menuItems = [
     name: 'Recordatorios',
     path: '/recordatorios',
     icon: Bell,
+  },
+  {
+    name: 'Calendario',
+    path: '/calendario',
+    icon: CalendarDays,
   },
   {
     name: 'Calculadora',

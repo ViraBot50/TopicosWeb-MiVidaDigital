@@ -10,8 +10,10 @@ import { useAuth } from './auth/useAuth';
 import LoginPage from './pages/LoginPage';
 import ArchivosPage from './pages/ArchivosPage';
 import DashboardPage from './pages/DashboardPage';
-
+import RecordatoriosPage from './pages/RecordatoriosPage';
 import MainLayout from './components/layout/MainLayout';
+import NotificacionesPage from './pages/NotificacionesPage';
+import CalendarioPage from './pages/CalendarioPage';
 
 function AppContent() {
   const { estado } = useAuth();
@@ -39,7 +41,17 @@ function AppContent() {
 
         <Route
           path="/recordatorios"
-          element={<ComingSoon title="Recordatorios" />}
+          element={<RecordatoriosPage />}
+        />
+
+        <Route
+          path="/calendario"
+          element={<CalendarioPage />}
+        />
+
+        <Route
+          path="/notificaciones"
+          element={<NotificacionesPage />}
         />
 
         <Route
