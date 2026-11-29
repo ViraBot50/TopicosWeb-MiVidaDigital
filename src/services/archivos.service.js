@@ -6,6 +6,13 @@ import { obtenerClienteDrive, traducirErrorDrive } from './driveService.js';
 
 const COLUMNAS = 'id,nombre_archivo,drive_file_id,fecha_carga';
 
+// busboy entrega el nombre como latin1: un UTF-8 como "Cédula" llega "CÃ©dula".
+// Si reinterpretado como UTF-8 es inválido, el nombre ya venía bien y se deja igual.
+function corregirNombre(nombre) {
+  const reinterpretado = Buffer.from(nombre, 'latin1').toString('utf8');
+  return reinterpretado.includes('\uFFFD') ? nombre : reinterpretado;
+}
+
 export async function listarArchivos(userId) {
   const { data, error } = await supabase
     .from('archivos')
@@ -58,8 +65,10 @@ export async function subirArchivo(userId, archivo) {
     drive = await obtenerClienteDrive(userId);
     const carpetaId = await obtenerOCrearCarpeta(drive);
 
+    const nombreArchivo = corregirNombre(archivo.originalname);
     const resultado = await drive.files.create({
-      requestBody: { name: archivo.originalname, mimeType: archivo.mimetype, parents: [carpetaId] },
+      //requestBody: { name: archivo.originalname, mimeType: archivo.mimetype, parents: [carpetaId] },
+      requestBody: { name: nombreArchivo, mimeType: archivo.mimetype, parents: [carpetaId] },
       media: { mimeType: archivo.mimetype, body: Readable.from(archivo.buffer) },
       fields: 'id,name,mimeType',
     });

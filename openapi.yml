@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: MiVida Digital API
-  version: "1.2.0"
+  version: "1.3.0"
   description: |
-    Contrato de la API hasta el Paso 5 (perfil, categorías, etiquetas, documentos, archivos,
-    recordatorios, notificaciones y calendario), más sesión, Drive y autenticación OAuth.
+    Contrato de la API hasta el Día 4 (perfil, categorías, etiquetas, documentos, archivos,
+    recordatorios, notificaciones, calendario, tareas, categorías financieras, movimientos,
+    reglas de impuestos, cálculos y exportación CSV), más sesión, Drive y autenticación OAuth.
 
     Convenciones:
     - Rutas bajo `/api` (sin `/v1`). El flujo OAuth vive en `/auth/*` (redirecciones, no JSON).
@@ -16,6 +17,9 @@ info:
     - Fechas `AAAA-MM-DD`; timestamps ISO 8601 UTC.
     - "Hoy" siempre se calcula con la `zona_horaria` del perfil (por defecto America/Mexico_City).
     - En campos opcionales, `""` se trata como `null`. En query params, `""` equivale a no enviado.
+    - Importes: número con máximo 2 decimales (`numeric(14,2)`). Moneda siempre MXN.
+    - Los listados paginan con `limit` (1–100, por defecto 20) y `offset`. Si `offset` queda fuera de
+      rango devuelven lista vacía y `total: null`.
     - Errores: `{ codigo, mensaje, detalles? }`. Excepciones documentadas en "Inconsistencias conocidas".
 
     Recordatorios y notificaciones:
@@ -29,6 +33,16 @@ info:
     - Todo documento con `fecha_vencimiento` tiene un recordatorio automático (`vencimiento_documento`),
       que crea, actualiza y elimina el sistema (ver Documentos).
 
+    Finanzas e impuestos:
+    - Las categorías financieras y las reglas de impuestos son por usuario. La primera consulta de cada
+      lista crea una semilla por defecto **solo si el usuario no tiene ninguna**; lo que ya exista prevalece.
+    - El cálculo de impuestos es una **estimación informativa**. Cada respuesta de cálculo incluye `aviso`
+      y el frontend debe mostrarlo junto al resultado. No constituye asesoría fiscal.
+    - Los importes se suman en centavos (enteros) y el impuesto se redondea al centavo (half-up).
+    - La regla RESICO de la semilla se calcula sobre ingresos cobrados **sin IVA**; la app no separa el IVA,
+      así que el formulario de ingresos debería indicarlo. Solo aplica a personas físicas con actividad
+      empresarial, servicios profesionales o arrendamiento.
+
     Inconsistencias conocidas (pendientes de unificar):
     - `/auth/login/{proveedor}` (400), `/api/drive/estado` (500) y `DELETE /api/drive/conexion` (500)
       responden solo `{ mensaje }`, sin `codigo`.
@@ -37,9 +51,8 @@ info:
     - `GET /api/notificaciones` y `GET /api/notificaciones/contador` tienen un efecto secundario (UPDATE).
     - Falta rate limit y helmet.
 
-    No implementado aún: tareas (CRUD), fichas, movimientos, reglas de impuestos, cálculos, CSV,
-    visualización inline, perfil en `/api/session`. El calendario ya lee tareas, pero hoy solo existen
-    si se insertan directamente en la base.
+    No implementado aún: fichas de información, visualización inline de archivos, verificación de archivos
+    por firma (magic bytes), perfil dentro de `/api/session`.
 servers:
   - url: http://localhost:3000
     description: Desarrollo (ajustar puerto)
@@ -56,6 +69,11 @@ tags:
   - name: Recordatorios
   - name: Notificaciones
   - name: Calendario
+  - name: Tareas
+  - name: Categorías financieras
+  - name: Movimientos
+  - name: Reglas de impuestos
+  - name: Cálculos
   - name: Archivos
 
 security:
@@ -290,7 +308,7 @@ paths:
         "401": { $ref: "#/components/responses/NoAutenticado" }
         "403": { $ref: "#/components/responses/OrigenNoPermitido" }
 
-  # ===================== CATEGORÍAS =====================
+  # ===================== CATEGORÍAS (DOCUMENTOS) =====================
   /api/categorias:
     get:
       tags: [Categorías]
@@ -404,8 +422,8 @@ paths:
         - { name: vence_antes, in: query, description: Inclusivo, schema: { type: string, format: date } }
         - { name: vence_despues, in: query, description: Inclusivo, schema: { type: string, format: date } }
         - { name: orden, in: query, schema: { type: string, enum: [recientes, vencimiento, nombre], default: recientes } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
       responses:
         "200":
           description: Página de documentos
@@ -425,6 +443,7 @@ paths:
       summary: Crea un documento subiendo su archivo a Drive
       description: |
         Sube a Drive, registra en `archivos`, crea el documento y asigna etiquetas.
+        El nombre del archivo se corrige a UTF-8 (el parser multipart lo entrega en latin1).
         Si trae `fecha_vencimiento`, crea además su recordatorio automático
         (`vencimiento_documento`, título `Vence: {nombre}`, avisos a 30, 7 y 1 día).
         Si algo falla a mitad, se limpian documento, recordatorio, registro de archivo y archivo en Drive.
@@ -505,8 +524,8 @@ paths:
       description: |
         Orden: documento, recordatorio automático (y sus notificaciones), registro de archivo, Drive.
         Si Drive falla, el documento igual se borra y `driveEliminado` es false.
-        Los recordatorios manuales ligados al documento se conservan, pero pierden el vínculo
-        (`documento_id` queda en null).
+        Los recordatorios manuales, las tareas y los movimientos ligados al documento se conservan,
+        pero pierden el vínculo (`documento_id` queda en null).
       responses:
         "200":
           description: Eliminado
@@ -563,8 +582,8 @@ paths:
         - { name: tipo, in: query, schema: { $ref: "#/components/schemas/TipoRecordatorio" } }
         - { name: activo, in: query, schema: { type: string, enum: ["true", "false"] } }
         - { name: documento_id, in: query, schema: { type: integer, minimum: 1 } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
       responses:
         "200":
           description: Página de recordatorios
@@ -674,8 +693,8 @@ paths:
         Si `offset` queda fuera de rango devuelve lista vacía y `total: null`.
       parameters:
         - { name: no_leidas, in: query, description: Solo las no leídas, schema: { type: string, enum: ["true", "false"] } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
       responses:
         "200":
           description: Página de notificaciones
@@ -761,7 +780,8 @@ paths:
         - `documento`: documentos con `fecha_vencimiento` en el rango (se lee del documento, no de su
           recordatorio automático, para que la fecha siga visible aunque se desactive el recordatorio).
         - `recordatorio`: recordatorios activos, excepto los de tipo `vencimiento_documento` (no se duplican).
-        - `tarea`: tareas `pendiente` o `en_progreso` con `fecha_limite` en el rango.
+        - `tarea`: tareas `pendiente` o `en_progreso` con `fecha_limite` en el rango (las completadas
+          o canceladas no aparecen).
         Sin parámetros: de hoy a 30 días. El rango máximo es de 366 días. Máx. 500 eventos por fuente.
       parameters:
         - { name: desde, in: query, description: Por defecto, hoy, schema: { type: string, format: date } }
@@ -796,6 +816,601 @@ paths:
               schema: { $ref: "#/components/schemas/RespuestaCalendario" }
         "400": { $ref: "#/components/responses/Validacion" }
         "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  # ===================== TAREAS =====================
+  /api/tareas:
+    get:
+      tags: [Tareas]
+      summary: Lista y filtra tareas
+      description: |
+        Orden por defecto: `fecha_limite` ascendente (las que no tienen fecha, al final).
+        `atrasada` se calcula con la `zona_horaria` del perfil.
+      parameters:
+        - { name: q, in: query, description: Búsqueda parcial por título (ILIKE, máx. 100), schema: { type: string, maxLength: 100 } }
+        - { name: estado, in: query, schema: { $ref: "#/components/schemas/EstadoTarea" } }
+        - { name: prioridad, in: query, schema: { $ref: "#/components/schemas/PrioridadTarea" } }
+        - { name: documento_id, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: atrasadas, in: query, description: "`true` = solo pendientes o en progreso con fecha límite anterior a hoy", schema: { type: string, enum: ["true", "false"] } }
+        - { name: vence_antes, in: query, description: Inclusivo, schema: { type: string, format: date } }
+        - { name: vence_despues, in: query, description: Inclusivo, schema: { type: string, format: date } }
+        - { name: orden, in: query, schema: { type: string, enum: [fecha_limite, recientes], default: fecha_limite } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Página de tareas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tareas:
+                    type: array
+                    items: { $ref: "#/components/schemas/Tarea" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Tareas]
+      summary: Crea una tarea
+      description: |
+        La `fecha_limite` puede ser pasada (una tarea atrasada es un caso real).
+        Si se crea ya `completada`, `fecha_completada` se fija en ese momento.
+        `documento_id` debe ser un documento del usuario (si no, 400 VALIDACION).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearTarea" }
+            example: { titulo: Renovar seguro, prioridad: alta, fecha_limite: "2026-12-15" }
+      responses:
+        "201":
+          description: Creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaTarea" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/tareas/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Tareas]
+      summary: Detalle de una tarea
+      responses:
+        "200":
+          description: Tarea
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tarea: { $ref: "#/components/schemas/Tarea" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    patch:
+      tags: [Tareas]
+      summary: Edita una tarea (al menos un campo)
+      description: |
+        `null` o `""` borran `descripcion`, `fecha_limite` o `documento_id`.
+        `fecha_completada` la maneja el backend: se fija al pasar a `completada`, se borra al salir de ella
+        y no cambia si se vuelve a enviar el mismo estado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarTarea" }
+      responses:
+        "200":
+          description: Actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaTarea" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Tareas]
+      summary: Elimina una tarea
+      responses:
+        "200":
+          description: Eliminada
+          content:
+            application/json:
+              example: { mensaje: Tarea eliminada correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/tareas/{id}/estado:
+    patch:
+      tags: [Tareas]
+      summary: Cambia solo el estado de una tarea
+      description: Gestiona `fecha_completada` igual que `PATCH /api/tareas/{id}`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [estado]
+              properties:
+                estado: { $ref: "#/components/schemas/EstadoTarea" }
+            example: { estado: completada }
+      responses:
+        "200":
+          description: Estado actualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mensaje: { type: string, example: Estado actualizado correctamente. }
+                  tarea: { $ref: "#/components/schemas/Tarea" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== CATEGORÍAS FINANCIERAS =====================
+  /api/categorias-financieras:
+    get:
+      tags: [Categorías financieras]
+      summary: Lista las categorías financieras del usuario
+      description: |
+        Si el usuario no tiene ninguna, crea antes la semilla por defecto: ingresos (Salario, Honorarios,
+        Ventas, Otros ingresos) y gastos (Vivienda, Alimentación, Transporte, Salud, Servicios, Educación,
+        Impuestos, Otros gastos). Orden: ingresos primero, luego por nombre.
+        Si el usuario borra todas, la próxima consulta recrea la semilla.
+      parameters:
+        - { name: tipo, in: query, schema: { $ref: "#/components/schemas/TipoMovimiento" } }
+        - { name: activa, in: query, schema: { type: string, enum: ["true", "false"] } }
+      responses:
+        "200":
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  categorias:
+                    type: array
+                    items: { $ref: "#/components/schemas/CategoriaFinanciera" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Categorías financieras]
+      summary: Crea una categoría financiera
+      description: El nombre es único por tipo, sin distinguir mayúsculas (409 CONFLICTO si se repite).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearCategoriaFinanciera" }
+            example: { nombre: Freelance, tipo: ingreso, color: "#16a34a" }
+      responses:
+        "201":
+          description: Creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCategoriaFinanciera" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/categorias-financieras/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Categorías financieras]
+      summary: Edita una categoría financiera (al menos un campo)
+      description: |
+        El `tipo` no se puede cambiar (400 VALIDACION): los movimientos dependen de él.
+        Una categoría desactivada no se puede asignar a movimientos nuevos, pero los que ya la tenían
+        se pueden seguir editando.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarCategoriaFinanciera" }
+      responses:
+        "200":
+          description: Actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCategoriaFinanciera" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Categorías financieras]
+      summary: Elimina una categoría financiera
+      description: Si tiene movimientos responde 409 CONFLICTO; en ese caso se desactiva con `PATCH` (`activa: false`).
+      responses:
+        "200":
+          description: Eliminada
+          content:
+            application/json:
+              example: { mensaje: Categoría eliminada correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== MOVIMIENTOS =====================
+  /api/movimientos:
+    get:
+      tags: [Movimientos]
+      summary: Lista y filtra movimientos (ingresos y gastos)
+      parameters:
+        - $ref: "#/components/parameters/FiltroDesde"
+        - $ref: "#/components/parameters/FiltroHasta"
+        - $ref: "#/components/parameters/FiltroTipo"
+        - $ref: "#/components/parameters/FiltroCategoriaId"
+        - $ref: "#/components/parameters/FiltroDocumentoId"
+        - $ref: "#/components/parameters/FiltroRecurrente"
+        - $ref: "#/components/parameters/FiltroConcepto"
+        - $ref: "#/components/parameters/OrdenMovimientos"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Página de movimientos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  movimientos:
+                    type: array
+                    items: { $ref: "#/components/schemas/Movimiento" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Movimientos]
+      summary: Registra un ingreso o un gasto
+      description: |
+        - La categoría debe ser del usuario, estar activa y ser del mismo tipo que el movimiento.
+        - `documento_id` (comprobante) debe ser un documento existente del usuario.
+        - Si no llega `fecha`, se usa "hoy" en la zona horaria del perfil.
+        - La moneda es siempre MXN (el cliente no la envía).
+        - Para ingresos, el monto debe capturarse **sin IVA** si se usará la regla RESICO.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearMovimiento" }
+            example: { tipo: ingreso, concepto: Nómina noviembre, monto: 25000, fecha: "2026-11-15", categoria_id: 1, metodo_pago: transferencia }
+      responses:
+        "201":
+          description: Registrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaMovimiento" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/movimientos/exportar.csv:
+    get:
+      tags: [Movimientos]
+      summary: Exporta movimientos a CSV
+      description: |
+        Acepta los mismos filtros y `orden` que el listado; ignora `limit` y `offset` (trae todo lo que coincida).
+        Tope de 20,000 filas: si se supera responde 400 VALIDACION pidiendo acotar el rango de fechas.
+        Formato: UTF-8 con BOM, saltos CRLF, con escape de comas, comillas y saltos de línea.
+        Defensa contra inyección de fórmulas: en columnas de texto, un valor que empiece con `=`, `+`, `-`, `@`,
+        tabulador o retorno de carro lleva un apóstrofo al inicio. Los montos son números y no se alteran.
+        Columnas: Fecha, Tipo, Concepto, Categoría, Monto, Moneda, Método de pago, Recurrente, Descripción, Comprobante.
+        Nombre del archivo: `movimientos_AAAA-MM-DD.csv` (fecha de hoy en la zona del perfil).
+        Se descarga abriendo la URL (GET con cookies), por ejemplo con `window.open`.
+      parameters:
+        - $ref: "#/components/parameters/FiltroDesde"
+        - $ref: "#/components/parameters/FiltroHasta"
+        - $ref: "#/components/parameters/FiltroTipo"
+        - $ref: "#/components/parameters/FiltroCategoriaId"
+        - $ref: "#/components/parameters/FiltroDocumentoId"
+        - $ref: "#/components/parameters/FiltroRecurrente"
+        - $ref: "#/components/parameters/FiltroConcepto"
+        - $ref: "#/components/parameters/OrdenMovimientos"
+      responses:
+        "200": { $ref: "#/components/responses/Csv" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  /api/movimientos/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Movimientos]
+      summary: Detalle de un movimiento
+      responses:
+        "200":
+          description: Movimiento
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  movimiento: { $ref: "#/components/schemas/Movimiento" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    patch:
+      tags: [Movimientos]
+      summary: Edita un movimiento (al menos un campo)
+      description: |
+        `null` o `""` quitan `descripcion`, `categoria_id`, `documento_id` o `metodo_pago`.
+        Si cambia el `tipo` de un movimiento que tiene categoría, hay que cambiar también la categoría
+        (o quitarla con `null`), porque debe ser del mismo tipo. Una categoría que ya estaba desactivada
+        no impide editar otros campos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarMovimiento" }
+      responses:
+        "200":
+          description: Actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaMovimiento" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Movimientos]
+      summary: Elimina un movimiento
+      responses:
+        "200":
+          description: Eliminado
+          content:
+            application/json:
+              example: { mensaje: Movimiento eliminado correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== REGLAS DE IMPUESTOS =====================
+  /api/reglas-impuestos:
+    get:
+      tags: [Reglas de impuestos]
+      summary: Lista las reglas de impuestos del usuario
+      description: |
+        Si el usuario no tiene ninguna, crea antes la semilla: **RESICO personas físicas 2026 (ilustrativa)**
+        (LISR arts. 113-E y 113-F), con tabla de tasas mensual y anual. La regla se debe revisar al cambiar
+        el ejercicio fiscal. Se ordenan por id.
+      parameters:
+        - { name: activa, in: query, schema: { type: string, enum: ["true", "false"] } }
+      responses:
+        "200":
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reglas:
+                    type: array
+                    items: { $ref: "#/components/schemas/ReglaImpuesto" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Reglas de impuestos]
+      summary: Crea una regla propia
+      description: |
+        El nombre es único por usuario, sin distinguir mayúsculas (409 CONFLICTO).
+        Con `tramos`, la tasa del renglón que corresponda a la base se aplica al **total** de la base
+        (como el RESICO), y `porcentaje` se ignora. Sin `tramos`, se usa `porcentaje` más `monto_fijo`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearReglaImpuesto" }
+            example: { nombre: IVA general 16% (ilustrativa), base_calculo: ingresos, porcentaje: 16 }
+      responses:
+        "201":
+          description: Creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaReglaImpuesto" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/reglas-impuestos/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Reglas de impuestos]
+      summary: Detalle de una regla
+      responses:
+        "200":
+          description: Regla
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  regla: { $ref: "#/components/schemas/ReglaImpuesto" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    patch:
+      tags: [Reglas de impuestos]
+      summary: Edita o desactiva una regla (al menos un campo)
+      description: Una regla desactivada no se puede usar para calcular (400 VALIDACION).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarReglaImpuesto" }
+      responses:
+        "200":
+          description: Actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaReglaImpuesto" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Reglas de impuestos]
+      summary: Elimina una regla
+      description: |
+        El historial de cálculos se conserva: cada cálculo guarda una copia de la regla usada
+        (`detalle_calculo.regla`) y su `regla_id` pasa a null.
+      responses:
+        "200":
+          description: Eliminada
+          content:
+            application/json:
+              example: { mensaje: Regla eliminada correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== CÁLCULOS =====================
+  /api/calculos:
+    get:
+      tags: [Cálculos]
+      summary: Historial de cálculos guardados (más recientes primero)
+      description: La lista no incluye `detalle_calculo`; se obtiene con `GET /api/calculos/{id}`.
+      parameters:
+        - { name: periodo, in: query, schema: { $ref: "#/components/schemas/PeriodoCalculo" } }
+        - { name: anio, in: query, schema: { type: integer, minimum: 2000, maximum: 2100 } }
+        - { name: regla_id, in: query, schema: { type: integer, minimum: 1 } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Página de cálculos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calculos:
+                    type: array
+                    items: { $ref: "#/components/schemas/Calculo" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Cálculos]
+      summary: Calcula con los datos actuales y guarda el resultado
+      description: |
+        Suma los movimientos del periodo (ingresos y gastos), aplica la regla y guarda el cálculo
+        con una copia de la regla usada. Responde 400 VALIDACION si la regla no existe o no es del usuario,
+        está desactivada, no tiene tabla para el periodo pedido, o si la base supera el límite de su tabla
+        (p. ej. más de $3,500,000.00 mensuales en el RESICO).
+        Si el nombre no se indica, se genera `{regla} – {periodo}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolicitudCalculo" }
+            example: { regla_id: 1, periodo: mensual, anio: 2026, mes: 10 }
+      responses:
+        "201":
+          description: Calculado y guardado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCalculoGuardado" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/calculos/simular:
+    post:
+      tags: [Cálculos]
+      summary: Calcula sin guardar
+      description: Igual que `POST /api/calculos`, pero no guarda nada: `id` y `created_at` vienen en null y `guardado` es false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolicitudCalculo" }
+      responses:
+        "200":
+          description: Resultado de la simulación
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCalculoSimulado" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/calculos/exportar.csv:
+    get:
+      tags: [Cálculos]
+      summary: Exporta el historial de cálculos a CSV
+      description: |
+        Acepta los mismos filtros que el listado (`periodo`, `anio`, `regla_id`); ignora `limit` y `offset`.
+        Tope de 20,000 filas (400 VALIDACION si se supera). Mismo formato y defensa contra fórmulas que
+        `/api/movimientos/exportar.csv`.
+        Columnas: Cálculo, Periodo, Año, Mes, Desde, Hasta, Total ingresos, Total gastos, Base estimada,
+        Porcentaje aplicado (%), Monto fijo, Impuesto estimado, Fecha del cálculo.
+        Nombre del archivo: `calculos_AAAA-MM-DD.csv`.
+      parameters:
+        - { name: periodo, in: query, schema: { $ref: "#/components/schemas/PeriodoCalculo" } }
+        - { name: anio, in: query, schema: { type: integer, minimum: 2000, maximum: 2100 } }
+        - { name: regla_id, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { $ref: "#/components/responses/Csv" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  /api/calculos/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Cálculos]
+      summary: Detalle de un cálculo con su desglose
+      responses:
+        "200":
+          description: Cálculo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calculo: { $ref: "#/components/schemas/CalculoDetalle" }
+                  aviso: { $ref: "#/components/schemas/AvisoFiscal" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    delete:
+      tags: [Cálculos]
+      summary: Elimina un cálculo del historial
+      responses:
+        "200":
+          description: Eliminado
+          content:
+            application/json:
+              example: { mensaje: Cálculo eliminado correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
 
   # ===================== ARCHIVOS (prototipo) =====================
   /api/archivos:
@@ -922,6 +1537,50 @@ components:
       required: true
       description: Id bigint (solo dígitos)
       schema: { type: string, pattern: '^[1-9]\d{0,17}$' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    FiltroDesde:
+      name: desde
+      in: query
+      description: Fecha del movimiento, inclusivo
+      schema: { type: string, format: date }
+    FiltroHasta:
+      name: hasta
+      in: query
+      description: Fecha del movimiento, inclusivo
+      schema: { type: string, format: date }
+    FiltroTipo:
+      name: tipo
+      in: query
+      schema: { $ref: "#/components/schemas/TipoMovimiento" }
+    FiltroCategoriaId:
+      name: categoria_id
+      in: query
+      schema: { type: integer, minimum: 1 }
+    FiltroDocumentoId:
+      name: documento_id
+      in: query
+      description: Comprobante
+      schema: { type: integer, minimum: 1 }
+    FiltroRecurrente:
+      name: es_recurrente
+      in: query
+      schema: { type: string, enum: ["true", "false"] }
+    FiltroConcepto:
+      name: q
+      in: query
+      description: Búsqueda parcial por concepto (ILIKE, máx. 100)
+      schema: { type: string, maxLength: 100 }
+    OrdenMovimientos:
+      name: orden
+      in: query
+      schema: { type: string, enum: [fecha_desc, fecha_asc, monto_desc], default: fecha_desc }
 
   responses:
     NoAutenticado:
@@ -932,8 +1591,9 @@ components:
           example: { codigo: NO_AUTENTICADO, mensaje: Tu sesión no está activa. Inicia sesión. }
     Validacion:
       description: |
-        Datos inválidos (`VALIDACION`). Incluye id no numérico y errores de BD de tipo
-        check, not-null, formato y fecha. También `JSON_INVALIDO` y `ARCHIVO_INVALIDO`.
+        Datos inválidos (`VALIDACION`). Incluye id no numérico, referencias que no existen o no son del
+        usuario (documento, categoría, regla) y errores de BD de tipo check, not-null, formato y fecha.
+        También `JSON_INVALIDO` y `ARCHIVO_INVALIDO`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -974,7 +1634,7 @@ components:
     DriveNoDisponible:
       description: |
         Credenciales de la app de Google mal configuradas (`invalid_client`). Es un problema del servidor;
-        reconectar Drive no lo arregla. Requiere el cambio de `traducirErrorDrive` (ver notas de la versión).
+        reconectar Drive no lo arregla.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -986,6 +1646,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { codigo: ORIGEN_NO_PERMITIDO, mensaje: Origen no permitido. }
+    Csv:
+      description: Archivo CSV (UTF-8 con BOM, CRLF), enviado como adjunto
+      headers:
+        Content-Disposition:
+          schema: { type: string, example: 'attachment; filename="movimientos_2026-11-29.csv"' }
+      content:
+        text/csv:
+          schema: { type: string }
 
   schemas:
     Error:
@@ -1324,3 +1992,333 @@ components:
           type: array
           items: { $ref: "#/components/schemas/EventoCalendario" }
         rango: { $ref: "#/components/schemas/RangoCalendario" }
+
+    # ---------- Tareas ----------
+    EstadoTarea:
+      type: string
+      description: La base acepta los cuatro; la interfaz puede usar solo pendiente, en_progreso y completada.
+      enum: [pendiente, en_progreso, completada, cancelada]
+
+    PrioridadTarea:
+      type: string
+      enum: [baja, media, alta, urgente]
+
+    Tarea:
+      type: object
+      properties:
+        id: { type: integer }
+        titulo: { type: string }
+        descripcion: { type: string, nullable: true }
+        prioridad: { $ref: "#/components/schemas/PrioridadTarea" }
+        estado: { $ref: "#/components/schemas/EstadoTarea" }
+        fecha_limite: { type: string, format: date, nullable: true }
+        fecha_completada: { type: string, format: date-time, nullable: true, description: Solo con estado `completada` }
+        documento_id: { type: integer, nullable: true }
+        documento:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            nombre: { type: string }
+        atrasada:
+          type: boolean
+          description: Calculado. `true` si está pendiente o en progreso y su fecha límite es anterior a hoy (zona del perfil).
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CrearTarea:
+      type: object
+      required: [titulo]
+      properties:
+        titulo: { type: string, minLength: 1, maxLength: 150 }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        prioridad: { allOf: [ { $ref: "#/components/schemas/PrioridadTarea" } ], default: media }
+        estado: { allOf: [ { $ref: "#/components/schemas/EstadoTarea" } ], default: pendiente }
+        fecha_limite: { type: string, format: date, nullable: true, description: Puede ser pasada }
+        documento_id: { type: integer, minimum: 1, nullable: true, description: Debe ser un documento del usuario }
+
+    ActualizarTarea:
+      type: object
+      minProperties: 1
+      properties:
+        titulo: { type: string, minLength: 1, maxLength: 150 }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        prioridad: { $ref: "#/components/schemas/PrioridadTarea" }
+        estado: { $ref: "#/components/schemas/EstadoTarea" }
+        fecha_limite: { type: string, format: date, nullable: true }
+        documento_id: { type: integer, minimum: 1, nullable: true }
+
+    RespuestaTarea:
+      type: object
+      properties:
+        mensaje: { type: string }
+        tarea: { $ref: "#/components/schemas/Tarea" }
+
+    # ---------- Finanzas ----------
+    TipoMovimiento:
+      type: string
+      enum: [ingreso, gasto]
+
+    CategoriaFinanciera:
+      type: object
+      properties:
+        id: { type: integer }
+        nombre: { type: string }
+        tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+        color: { type: string, nullable: true, example: "#64748b" }
+        icono: { type: string, nullable: true }
+        activa: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    CrearCategoriaFinanciera:
+      type: object
+      required: [nombre, tipo]
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 60 }
+        tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+        color: { type: string, pattern: '^#[0-9a-fA-F]{6}$', nullable: true }
+        icono: { type: string, maxLength: 40, nullable: true }
+
+    ActualizarCategoriaFinanciera:
+      type: object
+      minProperties: 1
+      description: El `tipo` no se puede cambiar (si se envía, 400 VALIDACION).
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 60 }
+        color: { type: string, pattern: '^#[0-9a-fA-F]{6}$', nullable: true }
+        icono: { type: string, maxLength: 40, nullable: true }
+        activa: { type: boolean }
+
+    RespuestaCategoriaFinanciera:
+      type: object
+      properties:
+        mensaje: { type: string }
+        categoria: { $ref: "#/components/schemas/CategoriaFinanciera" }
+
+    Movimiento:
+      type: object
+      properties:
+        id: { type: integer }
+        tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+        concepto: { type: string }
+        descripcion: { type: string, nullable: true }
+        monto: { type: number, example: 1234.5, description: Mayor a 0, máximo 2 decimales }
+        moneda: { type: string, example: MXN }
+        fecha: { type: string, format: date }
+        metodo_pago: { type: string, nullable: true }
+        es_recurrente: { type: boolean }
+        categoria_id: { type: integer, nullable: true }
+        documento_id: { type: integer, nullable: true, description: Comprobante }
+        categoria:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            nombre: { type: string }
+            tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+            color: { type: string, nullable: true }
+        documento:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            nombre: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CrearMovimiento:
+      type: object
+      required: [tipo, concepto, monto]
+      properties:
+        tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+        concepto: { type: string, minLength: 1, maxLength: 150 }
+        monto:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          description: Hasta 12 dígitos enteros y 2 decimales. Sin comas. También se acepta como texto numérico.
+        fecha: { type: string, format: date, description: Por defecto, hoy en la zona del perfil }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        categoria_id: { type: integer, minimum: 1, nullable: true, description: Del usuario, activa y del mismo tipo }
+        documento_id: { type: integer, minimum: 1, nullable: true, description: Comprobante; documento existente del usuario }
+        metodo_pago: { type: string, maxLength: 50, nullable: true }
+        es_recurrente: { type: boolean, default: false }
+
+    ActualizarMovimiento:
+      type: object
+      minProperties: 1
+      properties:
+        tipo: { $ref: "#/components/schemas/TipoMovimiento" }
+        concepto: { type: string, minLength: 1, maxLength: 150 }
+        monto: { type: number, exclusiveMinimum: true, minimum: 0 }
+        fecha: { type: string, format: date }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        categoria_id: { type: integer, minimum: 1, nullable: true }
+        documento_id: { type: integer, minimum: 1, nullable: true }
+        metodo_pago: { type: string, maxLength: 50, nullable: true }
+        es_recurrente: { type: boolean }
+
+    RespuestaMovimiento:
+      type: object
+      properties:
+        mensaje: { type: string }
+        movimiento: { $ref: "#/components/schemas/Movimiento" }
+
+    # ---------- Reglas de impuestos y cálculos ----------
+    BaseCalculo:
+      type: string
+      description: |
+        `ingresos` = total de ingresos del periodo. `ingresos_menos_gastos` = ingresos menos TODOS los gastos
+        (balance simple; nunca negativo). No existe el concepto de gasto deducible.
+      enum: [ingresos, ingresos_menos_gastos]
+
+    PeriodoCalculo:
+      type: string
+      enum: [mensual, anual]
+
+    TramoImpuesto:
+      type: object
+      required: [hasta, tasa]
+      properties:
+        hasta: { type: number, minimum: 0, exclusiveMinimum: true, description: Límite superior de la base (máx. 2 decimales) }
+        tasa: { type: number, minimum: 0, maximum: 100, description: Porcentaje (máx. 4 decimales). 1.1 = 1.1 % }
+
+    TablaTramos:
+      type: array
+      minItems: 1
+      maxItems: 10
+      description: Los límites `hasta` deben ir de menor a mayor.
+      items: { $ref: "#/components/schemas/TramoImpuesto" }
+
+    Tramos:
+      type: object
+      minProperties: 1
+      description: Al menos una tabla (mensual o anual). La tasa del renglón aplica al TOTAL de la base.
+      properties:
+        mensual: { $ref: "#/components/schemas/TablaTramos" }
+        anual: { $ref: "#/components/schemas/TablaTramos" }
+
+    ReglaImpuesto:
+      type: object
+      properties:
+        id: { type: integer }
+        nombre: { type: string }
+        descripcion: { type: string, nullable: true }
+        base_calculo: { $ref: "#/components/schemas/BaseCalculo" }
+        porcentaje: { type: number, description: Escala 0–100. Se ignora si hay `tramos`. }
+        monto_fijo: { type: number }
+        tramos: { allOf: [ { $ref: "#/components/schemas/Tramos" } ], nullable: true }
+        activa: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CrearReglaImpuesto:
+      type: object
+      required: [nombre, base_calculo]
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 100 }
+        descripcion: { type: string, maxLength: 500, nullable: true }
+        base_calculo: { $ref: "#/components/schemas/BaseCalculo" }
+        porcentaje: { type: number, minimum: 0, maximum: 100, default: 0 }
+        monto_fijo: { type: number, minimum: 0, default: 0 }
+        tramos: { allOf: [ { $ref: "#/components/schemas/Tramos" } ], nullable: true }
+
+    ActualizarReglaImpuesto:
+      type: object
+      minProperties: 1
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 100 }
+        descripcion: { type: string, maxLength: 500, nullable: true }
+        base_calculo: { $ref: "#/components/schemas/BaseCalculo" }
+        porcentaje: { type: number, minimum: 0, maximum: 100 }
+        monto_fijo: { type: number, minimum: 0 }
+        tramos: { allOf: [ { $ref: "#/components/schemas/Tramos" } ], nullable: true }
+        activa: { type: boolean }
+
+    RespuestaReglaImpuesto:
+      type: object
+      properties:
+        mensaje: { type: string }
+        regla: { $ref: "#/components/schemas/ReglaImpuesto" }
+
+    SolicitudCalculo:
+      type: object
+      required: [regla_id, periodo, anio]
+      properties:
+        regla_id: { type: integer, minimum: 1 }
+        periodo: { $ref: "#/components/schemas/PeriodoCalculo" }
+        anio: { type: integer, minimum: 2000, maximum: 2100 }
+        mes: { type: integer, minimum: 1, maximum: 12, description: Obligatorio si el periodo es mensual }
+        nombre: { type: string, maxLength: 120, nullable: true, description: Por defecto, `{regla} – {periodo}` }
+
+    AvisoFiscal:
+      type: string
+      example: Estimación informativa basada en la regla seleccionada. No constituye asesoría fiscal ni sustituye tus declaraciones ante el SAT.
+
+    Calculo:
+      type: object
+      properties:
+        id: { type: integer, nullable: true, description: null en una simulación }
+        regla_id: { type: integer, nullable: true, description: null si la regla se eliminó }
+        nombre_calculo: { type: string }
+        periodo: { $ref: "#/components/schemas/PeriodoCalculo" }
+        anio: { type: integer }
+        mes: { type: integer, nullable: true, description: Solo en cálculos mensuales }
+        fecha_inicio: { type: string, format: date }
+        fecha_fin: { type: string, format: date }
+        total_ingresos: { type: number }
+        total_gastos: { type: number }
+        base_gravable_estimada: { type: number }
+        porcentaje_aplicado: { type: number }
+        monto_fijo_aplicado: { type: number }
+        impuesto_estimado: { type: number }
+        created_at: { type: string, format: date-time, nullable: true, description: null en una simulación }
+
+    DetalleCalculo:
+      type: object
+      description: Copia de lo usado; no cambia si la regla se edita o se borra después.
+      properties:
+        regla:
+          type: object
+          properties:
+            id: { type: integer }
+            nombre: { type: string }
+            base_calculo: { $ref: "#/components/schemas/BaseCalculo" }
+            porcentaje: { type: number }
+            monto_fijo: { type: number }
+            tabla: { allOf: [ { $ref: "#/components/schemas/TablaTramos" } ], nullable: true }
+        movimientos:
+          type: object
+          properties:
+            ingresos: { type: integer, description: Cantidad de ingresos sumados }
+            gastos: { type: integer, description: Cantidad de gastos sumados }
+        tramo_aplicado: { allOf: [ { $ref: "#/components/schemas/TramoImpuesto" } ], nullable: true }
+        pasos:
+          type: array
+          items: { type: string }
+          example:
+            - "Base = ingresos del periodo = $26,000.00"
+            - "Tasa de la tabla (ingresos hasta $50,000.00): 1.1%"
+            - "Impuesto estimado = $26,000.00 × 1.1% = $286.00"
+
+    CalculoDetalle:
+      allOf:
+        - $ref: "#/components/schemas/Calculo"
+        - type: object
+          properties:
+            detalle_calculo: { $ref: "#/components/schemas/DetalleCalculo" }
+
+    RespuestaCalculoGuardado:
+      type: object
+      properties:
+        mensaje: { type: string, example: Cálculo guardado correctamente. }
+        calculo: { $ref: "#/components/schemas/CalculoDetalle" }
+        guardado: { type: boolean, enum: [true] }
+        aviso: { $ref: "#/components/schemas/AvisoFiscal" }
+
+    RespuestaCalculoSimulado:
+      type: object
+      properties:
+        calculo: { $ref: "#/components/schemas/CalculoDetalle" }
+        guardado: { type: boolean, enum: [false] }
+        aviso: { $ref: "#/components/schemas/AvisoFiscal" }

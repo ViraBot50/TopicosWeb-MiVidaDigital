@@ -41,3 +41,6 @@ export const listaIds = z.preprocess(
 
 // true si al menos un campo del objeto viene definido (para los PATCH).
 export const hayCambios = (objeto) => Object.values(objeto).some((valor) => valor !== undefined);
+
+// Id opcional (bigint) que acepta null o '' para quitar el vínculo.
+export const idOpcional = z.preprocess(vacioANull, z.coerce.number().int().positive().nullish());
