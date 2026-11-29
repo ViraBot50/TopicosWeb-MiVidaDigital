@@ -38,3 +38,6 @@ export const listaIds = z.preprocess(
     .max(20, 'Máximo 20 etiquetas.')
     .optional()
 );
+
+// true si al menos un campo del objeto viene definido (para los PATCH).
+export const hayCambios = (objeto) => Object.values(objeto).some((valor) => valor !== undefined);

@@ -6,6 +6,10 @@ import { abrirArchivo, subirArchivo } from './archivos.service.js';
 import { obtenerClienteDrive } from './driveService.js';
 import { obtenerZonaHoraria } from './perfil.service.js';
 
+import {
+  borrarRecordatorioPorId, idRecordatorioAutomatico, sincronizarRecordatorioVencimiento,
+} from './recordatorios.service.js';
+
 const COLUMNAS =
   'id,nombre,descripcion,categoria,fecha_emision,fecha_vencimiento,institucion_emisora,created_at,updated_at';
 const SELECT = `${COLUMNAS},archivo:archivos(id,nombre_archivo,fecha_carga)`;
@@ -72,6 +76,11 @@ async function borrarArchivoYDrive(userId, archivo) {
     console.error('No se pudo borrar el archivo de Drive:', e.message);
     return false;
   }
+}
+
+async function quitarRecordatorioAutomatico(userId, documentoId) {
+  const recordatorioId = await idRecordatorioAutomatico(userId, documentoId);
+  if (recordatorioId) await borrarRecordatorioPorId(userId, recordatorioId);
 }
 
 // ---------- Consultas ----------
@@ -143,7 +152,7 @@ export async function listarDocumentos(userId, filtros) {
 
 // ---------- Escritura ----------
 
-export async function crearDocumento(userId, datos, archivoSubido) {
+/*export async function crearDocumento(userId, datos, archivoSubido) {
   const { etiquetas = [], ...campos } = datos;
   const idsEtiquetas = [...new Set(etiquetas)];
   await validarEtiquetas(userId, idsEtiquetas);
@@ -172,6 +181,39 @@ export async function crearDocumento(userId, datos, archivoSubido) {
     await borrarArchivoYDrive(userId, archivo);
     throw error;
   }
+}*/
+
+export async function crearDocumento(userId, datos, archivoSubido) {
+  const { etiquetas = [], ...campos } = datos;
+  const idsEtiquetas = [...new Set(etiquetas)];
+  await validarEtiquetas(userId, idsEtiquetas);
+
+  // 1) Sube a Drive y registra en `archivos` (ya limpia Drive si algo falla ahí).
+  const archivo = await subirArchivo(userId, archivoSubido);
+  let documentoId;
+
+  try {
+    // 2) Crea el documento, asigna etiquetas y crea su recordatorio de vencimiento.
+    const { data, error } = await supabase
+      .from('documentos')
+      .insert({ user_id: userId, archivo_id: archivo.id, ...sinUndefined(campos) })
+      .select('id,nombre,fecha_vencimiento')
+      .single();
+    if (error) throw Errores.baseDatos(error);
+    documentoId = data.id;
+
+    await reemplazarEtiquetas(userId, documentoId, idsEtiquetas);
+    await sincronizarRecordatorioVencimiento(userId, data);
+    return await obtenerDocumento(userId, documentoId);
+  } catch (error) {
+    // Compensación: no dejar documento, recordatorio ni archivo a medias.
+    if (documentoId) {
+      await quitarRecordatorioAutomatico(userId, documentoId).catch(() => {});
+      await supabase.from('documentos').delete().eq('id', documentoId).eq('user_id', userId);
+    }
+    await borrarArchivoYDrive(userId, archivo);
+    throw error;
+  }
 }
 
 export async function actualizarDocumento(userId, id, cambios) {
@@ -181,24 +223,32 @@ export async function actualizarDocumento(userId, id, cambios) {
 
   if (idsEtiquetas) await validarEtiquetas(userId, idsEtiquetas);
 
+  let documento = null;
   if (Object.keys(camposLimpios).length) {
     const { data, error } = await supabase
       .from('documentos')
       .update(conFechaActualizacion(camposLimpios))
       .eq('id', id).eq('user_id', userId)
-      .select('id').maybeSingle();
+      .select('id,nombre,fecha_vencimiento').maybeSingle();
 
     if (error) throw Errores.baseDatos(error);
     if (!data) throw Errores.noEncontrado('Documento no encontrado.');
+    documento = data;
   } else {
     await obtenerDocumento(userId, id); // 404 si no existe
   }
 
   if (idsEtiquetas) await reemplazarEtiquetas(userId, id, idsEtiquetas);
+
+  // El recordatorio solo depende del nombre y de la fecha de vencimiento.
+  if (documento && ('nombre' in camposLimpios || 'fecha_vencimiento' in camposLimpios)) {
+    await sincronizarRecordatorioVencimiento(userId, documento);
+  }
+
   return obtenerDocumento(userId, id);
 }
 
-// Orden: documento -> registro de archivo -> Drive (el usuario puede borrar aunque Drive falle).
+// Orden: documento -> recordatorio -> registro de archivo -> Drive.
 export async function eliminarDocumento(userId, id) {
   const { data: documento, error } = await supabase
     .from('documentos')
@@ -209,9 +259,20 @@ export async function eliminarDocumento(userId, id) {
   if (error) throw Errores.baseDatos(error);
   if (!documento) throw Errores.noEncontrado('Documento no encontrado.');
 
+  // Se busca ANTES de borrar: después la FK deja documento_id en NULL y ya no se encontraría.
+  const recordatorioId = await idRecordatorioAutomatico(userId, id);
+
   const { error: errorBorrado } = await supabase
     .from('documentos').delete().eq('id', id).eq('user_id', userId);
   if (errorBorrado) throw Errores.baseDatos(errorBorrado);
+
+  if (recordatorioId) {
+    try {
+      await borrarRecordatorioPorId(userId, recordatorioId);
+    } catch (e) {
+      console.error('No se pudo borrar el recordatorio del documento:', (e.cause ?? e).message);
+    }
+  }
 
   const driveEliminado = documento.archivo
     ? await borrarArchivoYDrive(userId, documento.archivo)

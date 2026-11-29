@@ -96,6 +96,17 @@ function requiereReconectar(error) {
 export async function traducirErrorDrive(error, userId) {
   if (error instanceof AppError) return error;
 
+  // Credenciales de la app de Google mal configuradas (problema del servidor):
+  // reconectar no lo arregla y NO se borra la conexión del usuario.
+  if (String(error?.message).includes('invalid_client') || error?.response?.data?.error === 'invalid_client') {
+    console.error('Drive: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET inválidos (invalid_client).');
+    return new AppError(
+      503,
+      'DRIVE_NO_DISPONIBLE',
+      'La integración con Google Drive no está disponible por un problema de configuración. Avisa al administrador.'
+    );
+  }
+
   if (requiereReconectar(error)) {
     try {
       await eliminarConexionDrive(userId);

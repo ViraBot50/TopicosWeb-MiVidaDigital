@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: MiVida Digital API
-  version: "1.1.1"
+  version: "1.2.0"
   description: |
-    Contrato de la API hasta el Paso 2 (perfil, categorías, etiquetas, documentos, archivos),
-    más sesión, Drive y autenticación OAuth.
+    Contrato de la API hasta el Paso 5 (perfil, categorías, etiquetas, documentos, archivos,
+    recordatorios, notificaciones y calendario), más sesión, Drive y autenticación OAuth.
 
     Convenciones:
     - Rutas bajo `/api` (sin `/v1`). El flujo OAuth vive en `/auth/*` (redirecciones, no JSON).
@@ -14,18 +14,32 @@ info:
       El navegador lo envía solo. Sin `Origin` (curl, pruebas) solo se acepta fuera de producción.
     - Ids `bigint`: se envían como número o texto numérico. Un id no numérico da 400 VALIDACION.
     - Fechas `AAAA-MM-DD`; timestamps ISO 8601 UTC.
+    - "Hoy" siempre se calcula con la `zona_horaria` del perfil (por defecto America/Mexico_City).
     - En campos opcionales, `""` se trata como `null`. En query params, `""` equivale a no enviado.
     - Errores: `{ codigo, mensaje, detalles? }`. Excepciones documentadas en "Inconsistencias conocidas".
+
+    Recordatorios y notificaciones:
+    - No hay proceso en segundo plano. Un aviso "se envía" cuando su hora ya pasó y el usuario consulta
+      `GET /api/notificaciones` o `GET /api/notificaciones/contador` (esas consultas marcan como `enviada`
+      las pendientes vencidas). Canal único por ahora: `app`.
+    - Los avisos se programan a las 09:00 hora local del usuario. Por defecto 30, 7 y 1 día antes.
+    - Los avisos que ya pasaron se omiten. Si faltan de 1 a 6 días se agrega un aviso para mañana,
+      salvo que mañana ya coincida con un aviso normal (p. ej. faltan 2 días). Si el evento es hoy o ya
+      venció, no hay avisos.
+    - Todo documento con `fecha_vencimiento` tiene un recordatorio automático (`vencimiento_documento`),
+      que crea, actualiza y elimina el sistema (ver Documentos).
 
     Inconsistencias conocidas (pendientes de unificar):
     - `/auth/login/{proveedor}` (400), `/api/drive/estado` (500) y `DELETE /api/drive/conexion` (500)
       responden solo `{ mensaje }`, sin `codigo`.
     - `POST /api/archivos/upload` no valida tipo ni firma del archivo.
     - La validación de tipo en `POST /api/documentos` usa el `mimetype` declarado (falsificable).
+    - `GET /api/notificaciones` y `GET /api/notificaciones/contador` tienen un efecto secundario (UPDATE).
     - Falta rate limit y helmet.
 
-    No implementado aún: recordatorios, notificaciones, calendario, tareas, fichas,
-    movimientos, reglas de impuestos, cálculos, CSV, visualización inline, perfil en `/api/session`.
+    No implementado aún: tareas (CRUD), fichas, movimientos, reglas de impuestos, cálculos, CSV,
+    visualización inline, perfil en `/api/session`. El calendario ya lee tareas, pero hoy solo existen
+    si se insertan directamente en la base.
 servers:
   - url: http://localhost:3000
     description: Desarrollo (ajustar puerto)
@@ -39,6 +53,9 @@ tags:
   - name: Categorías
   - name: Etiquetas
   - name: Documentos
+  - name: Recordatorios
+  - name: Notificaciones
+  - name: Calendario
   - name: Archivos
 
 security:
@@ -252,6 +269,7 @@ paths:
     patch:
       tags: [Perfil]
       summary: Actualiza el perfil (al menos un campo)
+      description: La `zona_horaria` define qué es "hoy" y a qué hora local llegan los avisos.
       requestBody:
         required: true
         content:
@@ -406,8 +424,10 @@ paths:
       tags: [Documentos]
       summary: Crea un documento subiendo su archivo a Drive
       description: |
-        Sube a Drive, registra en `archivos` y crea el documento. Si algo falla a mitad,
-        se limpian documento, registro de archivo y archivo en Drive.
+        Sube a Drive, registra en `archivos`, crea el documento y asigna etiquetas.
+        Si trae `fecha_vencimiento`, crea además su recordatorio automático
+        (`vencimiento_documento`, título `Vence: {nombre}`, avisos a 30, 7 y 1 día).
+        Si algo falla a mitad, se limpian documento, recordatorio, registro de archivo y archivo en Drive.
         El tipo se valida por el `mimetype` declarado (la verificación por firma está pendiente).
       requestBody:
         required: true
@@ -431,6 +451,7 @@ paths:
         "413": { $ref: "#/components/responses/ArchivoGrande" }
         "415": { $ref: "#/components/responses/TipoNoPermitido" }
         "502": { $ref: "#/components/responses/ErrorDrive" }
+        "503": { $ref: "#/components/responses/DriveNoDisponible" }
         "403": { $ref: "#/components/responses/OrigenNoPermitido" }
 
   /api/documentos/{id}:
@@ -459,6 +480,10 @@ paths:
         - `null` o `""` borran un campo opcional.
         - La coherencia de fechas se valida en el esquema solo si llegan ambas;
           si llega una sola, la valida la BD y responde 400 VALIDACION.
+        - Si cambia `nombre` o `fecha_vencimiento` se sincroniza el recordatorio automático:
+          se crea si no existía, se actualiza su título y fecha (regenerando sus avisos pendientes)
+          y se elimina si la fecha se quita. Si el usuario ya ajustó sus días de aviso o lo desactivó,
+          eso se conserva. Otros cambios no lo tocan.
       requestBody:
         required: true
         content:
@@ -476,10 +501,12 @@ paths:
         "403": { $ref: "#/components/responses/OrigenNoPermitido" }
     delete:
       tags: [Documentos]
-      summary: Elimina el documento, su registro de archivo y el archivo en Drive
+      summary: Elimina el documento, su recordatorio automático, su registro de archivo y el archivo en Drive
       description: |
-        Orden: documento, registro de archivo, Drive. Si Drive falla, el documento igual se borra
-        y `driveEliminado` es false.
+        Orden: documento, recordatorio automático (y sus notificaciones), registro de archivo, Drive.
+        Si Drive falla, el documento igual se borra y `driveEliminado` es false.
+        Los recordatorios manuales ligados al documento se conservan, pero pierden el vínculo
+        (`documento_id` queda en null).
       responses:
         "200":
           description: Eliminado
@@ -521,6 +548,254 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "502": { $ref: "#/components/responses/ErrorDrive" }
+
+  # ===================== RECORDATORIOS =====================
+  /api/recordatorios:
+    get:
+      tags: [Recordatorios]
+      summary: Lista recordatorios (ordenados por fecha del evento, ascendente)
+      description: |
+        Incluye los recordatorios automáticos de vencimiento. Si `offset` queda fuera de rango
+        devuelve lista vacía y `total: null`.
+      parameters:
+        - { name: desde, in: query, description: Fecha del evento, inclusivo, schema: { type: string, format: date } }
+        - { name: hasta, in: query, description: Fecha del evento, inclusivo, schema: { type: string, format: date } }
+        - { name: tipo, in: query, schema: { $ref: "#/components/schemas/TipoRecordatorio" } }
+        - { name: activo, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - { name: documento_id, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Página de recordatorios
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recordatorios:
+                    type: array
+                    items: { $ref: "#/components/schemas/Recordatorio" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Recordatorios]
+      summary: Crea un recordatorio manual y programa sus avisos
+      description: |
+        Solo tipos manuales (`pago`, `tramite`, `personal`, `otro`). `vencimiento_documento` lo crea el sistema.
+        `fecha_evento` no puede ser anterior a hoy. `dias_anticipacion` se normaliza (sin repetidos, de mayor
+        a menor); por defecto `[30, 7, 1]`. Los avisos se programan a las 09:00 hora local del usuario.
+        Responde 400 VALIDACION si la fecha es pasada o si `documento_id` no existe o no es del usuario.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearRecordatorio" }
+            example: { titulo: Pagar seguro del auto, tipo: pago, fecha_evento: "2026-12-20", dias_anticipacion: [7, 1] }
+      responses:
+        "201":
+          description: Creado, con sus avisos programados
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaRecordatorio" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/recordatorios/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Recordatorios]
+      summary: Detalle de un recordatorio con sus avisos
+      responses:
+        "200":
+          description: Recordatorio
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recordatorio: { $ref: "#/components/schemas/RecordatorioDetalle" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    patch:
+      tags: [Recordatorios]
+      summary: Edita un recordatorio (al menos un campo) y regenera sus avisos
+      description: |
+        Al guardar se borran los avisos `pendiente` y se regeneran desde ahora; los ya enviados se
+        conservan como historial. Con `activo: false` se borran los pendientes y no se generan nuevos.
+        Un recordatorio automático (`vencimiento_documento`) sigue la fecha de su documento: solo acepta
+        `activo` y `dias_anticipacion`; cualquier otro campo responde 409 CONFLICTO.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarRecordatorio" }
+      responses:
+        "200":
+          description: Actualizado, con sus avisos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaRecordatorio" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Recordatorios]
+      summary: Elimina un recordatorio manual (y sus notificaciones)
+      description: |
+        Un recordatorio automático no se puede eliminar (409 CONFLICTO): se desactiva con `PATCH`
+        o se borra junto con su documento.
+      responses:
+        "200":
+          description: Eliminado
+          content:
+            application/json:
+              example: { mensaje: Recordatorio eliminado correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflicto" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== NOTIFICACIONES =====================
+  /api/notificaciones:
+    get:
+      tags: [Notificaciones]
+      summary: Bandeja de notificaciones (solo las ya enviadas, más recientes primero)
+      description: |
+        Antes de consultar, marca como `enviada` las pendientes cuya hora ya pasó (no hay worker).
+        Las notificaciones futuras no aparecen. Cada una incluye datos de su `recordatorio` para enlazar.
+        Si `offset` queda fuera de rango devuelve lista vacía y `total: null`.
+      parameters:
+        - { name: no_leidas, in: query, description: Solo las no leídas, schema: { type: string, enum: ["true", "false"] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Página de notificaciones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notificaciones:
+                    type: array
+                    items: { $ref: "#/components/schemas/NotificacionLista" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  /api/notificaciones/contador:
+    get:
+      tags: [Notificaciones]
+      summary: Cantidad de notificaciones no leídas
+      description: |
+        Primero marca como enviadas las pendientes vencidas, así el número es consistente con la lista.
+        Conviene consultarlo con la misma cadencia que `/api/session`.
+      responses:
+        "200":
+          description: Contador
+          content:
+            application/json:
+              example: { no_leidas: 2 }
+              schema:
+                type: object
+                properties:
+                  no_leidas: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  /api/notificaciones/leer-todas:
+    post:
+      tags: [Notificaciones]
+      summary: Marca todas las notificaciones enviadas como leídas
+      responses:
+        "200":
+          description: Marcadas
+          content:
+            application/json:
+              example: { mensaje: Notificaciones marcadas como leídas., marcadas: 2 }
+              schema:
+                type: object
+                properties:
+                  mensaje: { type: string }
+                  marcadas: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/notificaciones/{id}/leida:
+    patch:
+      tags: [Notificaciones]
+      summary: Marca una notificación como leída
+      description: |
+        Idempotente: si ya estaba leída devuelve la misma notificación sin cambiar `leida_en`.
+        Responde 404 si no existe, no es del usuario o aún no llega su hora de envío.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Notificación
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notificacion: { $ref: "#/components/schemas/Notificacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  # ===================== CALENDARIO =====================
+  /api/calendario:
+    get:
+      tags: [Calendario]
+      summary: Eventos de un rango de fechas (documentos, recordatorios y tareas)
+      description: |
+        Une tres fuentes, ordenadas por fecha:
+        - `documento`: documentos con `fecha_vencimiento` en el rango (se lee del documento, no de su
+          recordatorio automático, para que la fecha siga visible aunque se desactive el recordatorio).
+        - `recordatorio`: recordatorios activos, excepto los de tipo `vencimiento_documento` (no se duplican).
+        - `tarea`: tareas `pendiente` o `en_progreso` con `fecha_limite` en el rango.
+        Sin parámetros: de hoy a 30 días. El rango máximo es de 366 días. Máx. 500 eventos por fuente.
+      parameters:
+        - { name: desde, in: query, description: Por defecto, hoy, schema: { type: string, format: date } }
+        - { name: hasta, in: query, description: Por defecto, `desde` + 30 días, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Eventos del rango
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCalendario" }
+        "400":
+          description: |
+            Formato de fecha inválido, `hasta` anterior a `desde`, o rango mayor a 366 días (`VALIDACION`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+
+  /api/calendario/proximos:
+    get:
+      tags: [Calendario]
+      summary: Próximos eventos desde hoy
+      description: Los vencidos o atrasados no aparecen aquí; se ven pidiendo un rango pasado en `/api/calendario`.
+      parameters:
+        - { name: dias, in: query, description: Ventana desde hoy, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+        - { name: limit, in: query, description: Máximo de eventos, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        "200":
+          description: Próximos eventos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaCalendario" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
 
   # ===================== ARCHIVOS (prototipo) =====================
   /api/archivos:
@@ -575,6 +850,7 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "413": { $ref: "#/components/responses/ArchivoGrande" }
         "502": { $ref: "#/components/responses/ErrorDrive" }
+        "503": { $ref: "#/components/responses/DriveNoDisponible" }
         "403": { $ref: "#/components/responses/OrigenNoPermitido" }
 
   /api/archivos/{id}/descargar:
@@ -672,7 +948,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { codigo: NO_ENCONTRADO, mensaje: Recurso no encontrado. }
     Conflicto:
-      description: Duplicado, FK o recurso en uso
+      description: Duplicado, FK, recurso en uso o acción no permitida sobre el recurso
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -695,7 +971,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { codigo: ERROR_DRIVE, mensaje: Google Drive no respondió correctamente. Inténtalo de nuevo. }
-    
+    DriveNoDisponible:
+      description: |
+        Credenciales de la app de Google mal configuradas (`invalid_client`). Es un problema del servidor;
+        reconectar Drive no lo arregla. Requiere el cambio de `traducirErrorDrive` (ver notas de la versión).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { codigo: DRIVE_NO_DISPONIBLE, mensaje: La integración con Google Drive no está disponible por un problema de configuración. Avisa al administrador. }
     OrigenNoPermitido:
       description: |
         `Origin` distinto del frontend, o ausente en producción (solo peticiones que modifican datos).
@@ -713,7 +996,7 @@ components:
           type: string
           description: |
             VALIDACION, JSON_INVALIDO, ARCHIVO_INVALIDO, NO_AUTENTICADO,
-            NO_ENCONTRADO, RUTA_NO_ENCONTRADA, CONFLICTO, DRIVE_NO_CONECTADO,
+            NO_ENCONTRADO, RUTA_NO_ENCONTRADA, CONFLICTO, DRIVE_NO_CONECTADO, DRIVE_NO_DISPONIBLE,
             ARCHIVO_MUY_GRANDE, CUERPO_MUY_GRANDE, TIPO_NO_PERMITIDO, ERROR_BD,
             ERROR_INTERNO, REGISTRO_NO_ELIMINADO, ERROR_DRIVE, AUTH_NO_DISPONIBLE, ORIGEN_NO_PERMITIDO
         mensaje: { type: string }
@@ -872,7 +1155,7 @@ components:
         categoria: { $ref: "#/components/schemas/SlugCategoria" }
         descripcion: { type: string, maxLength: 1000 }
         fecha_emision: { type: string, format: date }
-        fecha_vencimiento: { type: string, format: date, description: Debe ser mayor o igual a fecha_emision }
+        fecha_vencimiento: { type: string, format: date, description: Debe ser mayor o igual a fecha_emision; crea el recordatorio automático }
         institucion_emisora: { type: string, maxLength: 150 }
         etiquetas: { type: string, description: 'Lista de ids como texto JSON, máx. 20. Ej. "[1,2]"', example: "[1,2]" }
 
@@ -884,10 +1167,160 @@ components:
         categoria: { $ref: "#/components/schemas/SlugCategoria" }
         descripcion: { type: string, maxLength: 1000, nullable: true }
         fecha_emision: { type: string, format: date, nullable: true }
-        fecha_vencimiento: { type: string, format: date, nullable: true }
+        fecha_vencimiento: { type: string, format: date, nullable: true, description: null elimina el recordatorio automático }
         institucion_emisora: { type: string, maxLength: 150, nullable: true }
         etiquetas:
           type: array
           maxItems: 20
           items: { type: integer, minimum: 1 }
           description: Reemplaza el conjunto completo
+
+    # ---------- Recordatorios ----------
+    TipoRecordatorio:
+      type: string
+      enum: [vencimiento_documento, pago, tramite, personal, otro]
+
+    TipoRecordatorioManual:
+      type: string
+      description: Tipos que el usuario puede crear o asignar. `vencimiento_documento` lo gestiona el sistema.
+      enum: [pago, tramite, personal, otro]
+
+    Recordatorio:
+      type: object
+      properties:
+        id: { type: integer }
+        titulo: { type: string }
+        descripcion: { type: string, nullable: true }
+        tipo: { $ref: "#/components/schemas/TipoRecordatorio" }
+        fecha_evento: { type: string, format: date }
+        dias_anticipacion:
+          type: array
+          items: { type: integer, minimum: 0, maximum: 365 }
+          example: [30, 7, 1]
+        activo: { type: boolean }
+        documento_id: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Aviso:
+      type: object
+      description: Notificación programada de un recordatorio.
+      properties:
+        id: { type: integer }
+        fecha_programada: { type: string, format: date-time }
+        dias_antes: { type: integer, nullable: true, description: Días que faltan para el evento en ese aviso }
+        estado: { type: string, enum: [pendiente, enviada, fallida, cancelada] }
+        leida_en: { type: string, format: date-time, nullable: true }
+
+    RecordatorioDetalle:
+      allOf:
+        - $ref: "#/components/schemas/Recordatorio"
+        - type: object
+          properties:
+            avisos:
+              type: array
+              description: Ordenados por `fecha_programada`
+              items: { $ref: "#/components/schemas/Aviso" }
+
+    CrearRecordatorio:
+      type: object
+      required: [titulo, fecha_evento]
+      properties:
+        titulo: { type: string, minLength: 1, maxLength: 150 }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        tipo: { allOf: [ { $ref: "#/components/schemas/TipoRecordatorioManual" } ], default: personal }
+        fecha_evento: { type: string, format: date, description: No puede ser anterior a hoy }
+        dias_anticipacion:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items: { type: integer, minimum: 0, maximum: 365 }
+          default: [30, 7, 1]
+          description: Se guardan sin repetidos y de mayor a menor
+        documento_id: { type: integer, minimum: 1, nullable: true, description: Debe ser un documento del usuario }
+
+    ActualizarRecordatorio:
+      type: object
+      minProperties: 1
+      description: Un recordatorio automático solo acepta `activo` y `dias_anticipacion`.
+      properties:
+        titulo: { type: string, minLength: 1, maxLength: 150 }
+        descripcion: { type: string, maxLength: 1000, nullable: true }
+        tipo: { $ref: "#/components/schemas/TipoRecordatorioManual" }
+        fecha_evento: { type: string, format: date, description: No puede ser anterior a hoy }
+        dias_anticipacion:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items: { type: integer, minimum: 0, maximum: 365 }
+        documento_id: { type: integer, minimum: 1, nullable: true }
+        activo: { type: boolean }
+
+    RespuestaRecordatorio:
+      type: object
+      properties:
+        mensaje: { type: string }
+        recordatorio: { $ref: "#/components/schemas/RecordatorioDetalle" }
+
+    # ---------- Notificaciones ----------
+    Notificacion:
+      type: object
+      properties:
+        id: { type: integer }
+        recordatorio_id: { type: integer, nullable: true }
+        titulo: { type: string }
+        mensaje: { type: string, example: "Vence en 7 días: 20 de diciembre de 2026." }
+        fecha_programada: { type: string, format: date-time }
+        fecha_enviada: { type: string, format: date-time, nullable: true }
+        dias_antes: { type: integer, nullable: true }
+        leida_en: { type: string, format: date-time, nullable: true }
+
+    NotificacionLista:
+      allOf:
+        - $ref: "#/components/schemas/Notificacion"
+        - type: object
+          properties:
+            recordatorio:
+              type: object
+              nullable: true
+              properties:
+                id: { type: integer }
+                tipo: { $ref: "#/components/schemas/TipoRecordatorio" }
+                fecha_evento: { type: string, format: date }
+                documento_id: { type: integer, nullable: true }
+
+    # ---------- Calendario ----------
+    EventoCalendario:
+      type: object
+      properties:
+        origen: { type: string, enum: [documento, recordatorio, tarea] }
+        origen_id: { type: integer, description: Id en la tabla de origen }
+        titulo: { type: string, description: "Para documentos: `Vence: {nombre}`" }
+        fecha: { type: string, format: date }
+        documento_id: { type: integer, nullable: true }
+        tipo:
+          type: string
+          nullable: true
+          description: "documento = slug de categoría; recordatorio = tipo del recordatorio; tarea = null"
+        prioridad:
+          type: string
+          nullable: true
+          description: "Solo tareas: baja, media, alta o urgente"
+        estado:
+          type: string
+          nullable: true
+          description: "documento = vigente, por_vencer, vencido o sin_vencimiento; tarea = pendiente o en_progreso; recordatorio = null"
+
+    RangoCalendario:
+      type: object
+      properties:
+        desde: { type: string, format: date }
+        hasta: { type: string, format: date }
+
+    RespuestaCalendario:
+      type: object
+      properties:
+        eventos:
+          type: array
+          items: { $ref: "#/components/schemas/EventoCalendario" }
+        rango: { $ref: "#/components/schemas/RangoCalendario" }

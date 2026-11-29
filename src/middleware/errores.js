@@ -33,8 +33,13 @@ export function manejarErrores(error, req, res, next) {
 
   const e = normalizar(error);
 
-  if (e.status >= 500) {
+  /*if (e.status >= 500) {
     console.error(`[${req.method} ${req.originalUrl}] ${e.codigo}:`, (e.cause ?? e).message);
+  }*/
+  if (e.status >= 500) {
+    const causa = e.cause ?? e;
+    const razones = (causa.errors ?? causa.response?.data?.error?.errors ?? []).map((x) => x.reason).join(',');
+    console.error(`[${req.method} ${req.originalUrl}] ${e.codigo}:`, causa.message, razones);
   }
 
   return res.status(e.status).json({
