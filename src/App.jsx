@@ -14,6 +14,9 @@ import RecordatoriosPage from './pages/RecordatoriosPage';
 import MainLayout from './components/layout/MainLayout';
 import NotificacionesPage from './pages/NotificacionesPage';
 import CalendarioPage from './pages/CalendarioPage';
+import TareasPage from './pages/TareasPage';
+import CalculadoraPage from './pages/CalculadoraPage';
+import MovimientosPage from './pages/MovimientosPage';
 
 function AppContent() {
   const { estado } = useAuth();
@@ -56,12 +59,17 @@ function AppContent() {
 
         <Route
           path="/calculadora"
-          element={<ComingSoon title="Calculadora" />}
+          element={<CalculadoraPage />}
+        />
+
+        <Route
+          path="/movimientos"
+          element={<MovimientosPage />}
         />
 
         <Route
           path="/tareas"
-          element={<ComingSoon title="Mis tareas" />}
+          element={<TareasPage />}
         />
 
         <Route

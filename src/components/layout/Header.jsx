@@ -11,6 +11,7 @@ const pageTitles = {
   '/dashboard': 'Dashboard',
   '/archivos': 'Mis documentos',
   '/recordatorios': 'Recordatorios',
+  '/calendario': 'Calendario',
   '/calculadora': 'Calculadora',
   '/tareas': 'Mis tareas',
   '/informacion': 'Información',
@@ -23,11 +24,20 @@ function Header() {
   const navigate = useNavigate();
 
   const { theme, toggleTheme } = useTheme();
-  const { cerrarSesion, estado } = useAuth();
+  const { cerrarSesion, estado, usuario } = useAuth();
 
   const [contador, setContador] = useState(0);
+  const [errorFoto, setErrorFoto] = useState(false);
+
+  const fotoUsuario = usuario?.foto;
+  const nombreUsuario = usuario?.nombre?.trim();
+  const inicialUsuario = nombreUsuario?.charAt(0).toUpperCase() || 'M';
 
   const title = pageTitles[location.pathname] || 'MiVida Digital';
+
+  useEffect(() => {
+    setErrorFoto(false);
+  }, [fotoUsuario]);
 
   const cargarContador = useCallback(async () => {
     if (estado !== 'autenticado') return;
@@ -118,6 +128,7 @@ function Header() {
         </button>
 
         <button
+          type="button"
           onClick={() => cerrarSesion('local')}
           className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950"
         >
@@ -125,8 +136,21 @@ function Header() {
           <span>Cerrar sesión</span>
         </button>
 
-        <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700 sm:flex dark:bg-emerald-500/20 dark:text-emerald-400">
-          MV
+        <div
+          className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-100 text-sm font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
+          title={nombreUsuario || 'Mi perfil'}
+        >
+          {fotoUsuario && !errorFoto ? (
+            <img
+              src={fotoUsuario}
+              alt="Foto de perfil"
+              referrerPolicy="no-referrer"
+              onError={() => setErrorFoto(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            inicialUsuario
+          )}
         </div>
       </div>
     </header>

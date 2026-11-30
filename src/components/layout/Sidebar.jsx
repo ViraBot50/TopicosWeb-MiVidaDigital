@@ -38,6 +38,11 @@ const menuItems = [
     icon: Calculator,
   },
   {
+    name: 'Movimientos',
+    path: '/movimientos',
+    icon: Wallet,
+  },
+  {
     name: 'Mis tareas',
     path: '/tareas',
     icon: CheckSquare,
