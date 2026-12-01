@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: MiVida Digital API
-  version: "1.3.0"
+  version: "1.4.0"
   description: |
-    Contrato de la API hasta el Día 4 (perfil, categorías, etiquetas, documentos, archivos,
+    Contrato de la API hasta el Día 5 (perfil, categorías, etiquetas, documentos, archivos,
     recordatorios, notificaciones, calendario, tareas, categorías financieras, movimientos,
-    reglas de impuestos, cálculos y exportación CSV), más sesión, Drive y autenticación OAuth.
+    reglas de impuestos, cálculos, exportación CSV y fichas de información), más sesión, Drive y autenticación OAuth.
 
     Convenciones:
     - Rutas bajo `/api` (sin `/v1`). El flujo OAuth vive en `/auth/*` (redirecciones, no JSON).
@@ -43,6 +43,14 @@ info:
       así que el formulario de ingresos debería indicarlo. Solo aplica a personas físicas con actividad
       empresarial, servicios profesionales o arrendamiento.
 
+    Fichas de información:
+    - Una ficha guarda datos administrativos (referencia, institución, contacto, notas) y puede vincularse a
+      un documento. Si se borra el documento, la ficha se conserva sin vínculo (`documento_id` en null).
+    - Las tareas y los recordatorios de una ficha son los de su documento vinculado; el detalle los incluye
+      (hasta 20 de cada uno). Para ligar una tarea a una ficha, la tarea se crea con el `documento_id` de la ficha.
+    - `notas_privadas` se cifran en el servidor (AES-256-GCM). Solo se devuelven en el detalle; el listado
+      indica `tiene_notas`. Al estar cifradas, no se pueden buscar.
+
     Inconsistencias conocidas (pendientes de unificar):
     - `/auth/login/{proveedor}` (400), `/api/drive/estado` (500) y `DELETE /api/drive/conexion` (500)
       responden solo `{ mensaje }`, sin `codigo`.
@@ -51,8 +59,8 @@ info:
     - `GET /api/notificaciones` y `GET /api/notificaciones/contador` tienen un efecto secundario (UPDATE).
     - Falta rate limit y helmet.
 
-    No implementado aún: fichas de información, visualización inline de archivos, verificación de archivos
-    por firma (magic bytes), perfil dentro de `/api/session`.
+    No implementado aún: visualización inline de archivos, verificación de archivos por firma (magic bytes),
+    perfil dentro de `/api/session`.
 servers:
   - url: http://localhost:3000
     description: Desarrollo (ajustar puerto)
@@ -65,6 +73,7 @@ tags:
   - name: Perfil
   - name: Categorías
   - name: Etiquetas
+      description: Las etiquetas son privadas de cada usuario; un usuario no ve las de otro.
   - name: Documentos
   - name: Recordatorios
   - name: Notificaciones
@@ -74,6 +83,7 @@ tags:
   - name: Movimientos
   - name: Reglas de impuestos
   - name: Cálculos
+  - name: Fichas
   - name: Archivos
 
 security:
@@ -415,12 +425,12 @@ paths:
         `estado` se calcula con la `zona_horaria` del perfil.
         Si `offset` queda fuera de rango devuelve lista vacía y `total: null`.
       parameters:
-        - { name: q, in: query, description: Búsqueda parcial por nombre (ILIKE, máx. 100), schema: { type: string, maxLength: 100 } }
+        - { name: q, in: query, description: "Búsqueda parcial por nombre (ILIKE, máx. 100)", schema: { type: string, maxLength: 100 } }
         - { name: categoria, in: query, schema: { $ref: "#/components/schemas/SlugCategoria" } }
-        - { name: etiqueta, in: query, description: Id de etiqueta, schema: { type: integer, minimum: 1 } }
+        - { name: etiqueta, in: query, description: "Id de etiqueta", schema: { type: integer, minimum: 1 } }
         - { name: estado, in: query, schema: { $ref: "#/components/schemas/EstadoDocumento" } }
-        - { name: vence_antes, in: query, description: Inclusivo, schema: { type: string, format: date } }
-        - { name: vence_despues, in: query, description: Inclusivo, schema: { type: string, format: date } }
+        - { name: vence_antes, in: query, description: "Inclusivo", schema: { type: string, format: date } }
+        - { name: vence_despues, in: query, description: "Inclusivo", schema: { type: string, format: date } }
         - { name: orden, in: query, schema: { type: string, enum: [recientes, vencimiento, nombre], default: recientes } }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -524,7 +534,7 @@ paths:
       description: |
         Orden: documento, recordatorio automático (y sus notificaciones), registro de archivo, Drive.
         Si Drive falla, el documento igual se borra y `driveEliminado` es false.
-        Los recordatorios manuales, las tareas y los movimientos ligados al documento se conservan,
+        Los recordatorios manuales, las tareas, los movimientos y las fichas ligados al documento se conservan,
         pero pierden el vínculo (`documento_id` queda en null).
       responses:
         "200":
@@ -577,8 +587,8 @@ paths:
         Incluye los recordatorios automáticos de vencimiento. Si `offset` queda fuera de rango
         devuelve lista vacía y `total: null`.
       parameters:
-        - { name: desde, in: query, description: Fecha del evento, inclusivo, schema: { type: string, format: date } }
-        - { name: hasta, in: query, description: Fecha del evento, inclusivo, schema: { type: string, format: date } }
+        - { name: desde, in: query, description: "Fecha del evento, inclusivo", schema: { type: string, format: date } }
+        - { name: hasta, in: query, description: "Fecha del evento, inclusivo", schema: { type: string, format: date } }
         - { name: tipo, in: query, schema: { $ref: "#/components/schemas/TipoRecordatorio" } }
         - { name: activo, in: query, schema: { type: string, enum: ["true", "false"] } }
         - { name: documento_id, in: query, schema: { type: integer, minimum: 1 } }
@@ -784,8 +794,8 @@ paths:
           o canceladas no aparecen).
         Sin parámetros: de hoy a 30 días. El rango máximo es de 366 días. Máx. 500 eventos por fuente.
       parameters:
-        - { name: desde, in: query, description: Por defecto, hoy, schema: { type: string, format: date } }
-        - { name: hasta, in: query, description: Por defecto, `desde` + 30 días, schema: { type: string, format: date } }
+        - { name: desde, in: query, description: "Por defecto, hoy", schema: { type: string, format: date } }
+        - { name: hasta, in: query, description: "Por defecto, `desde` + 30 días", schema: { type: string, format: date } }
       responses:
         "200":
           description: Eventos del rango
@@ -826,13 +836,13 @@ paths:
         Orden por defecto: `fecha_limite` ascendente (las que no tienen fecha, al final).
         `atrasada` se calcula con la `zona_horaria` del perfil.
       parameters:
-        - { name: q, in: query, description: Búsqueda parcial por título (ILIKE, máx. 100), schema: { type: string, maxLength: 100 } }
+        - { name: q, in: query, description: "Búsqueda parcial por título (ILIKE, máx. 100)", schema: { type: string, maxLength: 100 } }
         - { name: estado, in: query, schema: { $ref: "#/components/schemas/EstadoTarea" } }
         - { name: prioridad, in: query, schema: { $ref: "#/components/schemas/PrioridadTarea" } }
         - { name: documento_id, in: query, schema: { type: integer, minimum: 1 } }
         - { name: atrasadas, in: query, description: "`true` = solo pendientes o en progreso con fecha límite anterior a hoy", schema: { type: string, enum: ["true", "false"] } }
-        - { name: vence_antes, in: query, description: Inclusivo, schema: { type: string, format: date } }
-        - { name: vence_despues, in: query, description: Inclusivo, schema: { type: string, format: date } }
+        - { name: vence_antes, in: query, description: "Inclusivo", schema: { type: string, format: date } }
+        - { name: vence_despues, in: query, description: "Inclusivo", schema: { type: string, format: date } }
         - { name: orden, in: query, schema: { type: string, enum: [fecha_limite, recientes], default: fecha_limite } }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -1412,6 +1422,139 @@ paths:
         "404": { $ref: "#/components/responses/NoEncontrado" }
         "403": { $ref: "#/components/responses/OrigenNoPermitido" }
 
+  # ===================== FICHAS =====================
+  /api/fichas:
+    get:
+      tags: [Fichas]
+      summary: Lista y filtra fichas (sin las notas privadas)
+      description: |
+        El listado no incluye `notas_privadas`; solo `tiene_notas`. Cada ficha trae `documento`
+        (`{ id, nombre }`) o null. Orden por defecto: más recientes primero.
+      parameters:
+        - name: q
+          in: query
+          description: "Búsqueda parcial por nombre (ILIKE, máx. 100)"
+          schema: { type: string, maxLength: 100 }
+        - name: referencia
+          in: query
+          description: "Búsqueda parcial por número de referencia (póliza, contrato, folio; máx. 100)"
+          schema: { type: string, maxLength: 100 }
+        - name: tipo
+          in: query
+          description: "Tipo exacto (se compara en minúsculas; máx. 40)"
+          schema: { type: string, maxLength: 40 }
+        - name: documento_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: orden
+          in: query
+          schema: { type: string, enum: [recientes, nombre], default: recientes }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Página de fichas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  fichas:
+                    type: array
+                    items: { $ref: "#/components/schemas/FichaResumen" }
+                  paginacion: { $ref: "#/components/schemas/Paginacion" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+    post:
+      tags: [Fichas]
+      summary: Crea una ficha
+      description: |
+        `documento_id` es opcional y debe ser un documento del usuario (si no, 400 VALIDACION).
+        Varias fichas pueden apuntar al mismo documento. `notas_privadas` se guarda cifrada.
+        Si `sitio_web` no trae protocolo se le agrega `https://`; solo se aceptan http(s) con dominio.
+        Responde con el detalle completo de la ficha.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrearFicha" }
+            example:
+              nombre: Seguro del auto
+              tipo: poliza
+              numero_referencia: POL-123456
+              institucion_emisora: Aseguradora Ejemplo
+              telefono_contacto: "800 123 4567"
+              sitio_web: ejemplo.com.mx
+              notas_privadas: Agente Juan Pérez
+              datos_adicionales: { Cobertura: Amplia }
+              documento_id: 3
+      responses:
+        "201":
+          description: Creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaFicha" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
+  /api/fichas/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Fichas]
+      summary: Detalle de una ficha con su documento, tareas y recordatorios
+      description: |
+        Incluye `notas_privadas` descifradas. Si no se pueden descifrar (p. ej. cambió la clave del servidor)
+        se devuelven como null sin fallar la respuesta. Una ficha sin documento no tiene tareas ni recordatorios.
+      responses:
+        "200":
+          description: Ficha
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ficha: { $ref: "#/components/schemas/FichaDetalle" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+    patch:
+      tags: [Fichas]
+      summary: Edita una ficha (al menos un campo)
+      description: |
+        `null` o `""` borran un campo opcional (`documento_id: null` desvincula; `notas_privadas: null`
+        borra la nota). `datos_adicionales: null` lo deja vacío. Responde con el detalle completo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActualizarFicha" }
+      responses:
+        "200":
+          description: Actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RespuestaFicha" }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+    delete:
+      tags: [Fichas]
+      summary: Elimina una ficha
+      description: Solo borra la ficha; el documento, las tareas y los recordatorios vinculados se conservan.
+      responses:
+        "200":
+          description: Eliminada
+          content:
+            application/json:
+              example: { mensaje: Ficha eliminada correctamente. }
+        "400": { $ref: "#/components/responses/Validacion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "403": { $ref: "#/components/responses/OrigenNoPermitido" }
+
   # ===================== ARCHIVOS (prototipo) =====================
   /api/archivos:
     get:
@@ -1818,12 +1961,12 @@ components:
       type: object
       required: [archivo, nombre, categoria]
       properties:
-        archivo: { type: string, format: binary, description: PDF, JPG o PNG; máx. 10 MB }
+        archivo: { type: string, format: binary, description: "PDF, JPG o PNG; máx. 10 MB" }
         nombre: { type: string, minLength: 1, maxLength: 150 }
         categoria: { $ref: "#/components/schemas/SlugCategoria" }
         descripcion: { type: string, maxLength: 1000 }
         fecha_emision: { type: string, format: date }
-        fecha_vencimiento: { type: string, format: date, description: Debe ser mayor o igual a fecha_emision; crea el recordatorio automático }
+        fecha_vencimiento: { type: string, format: date, description: "Debe ser mayor o igual a fecha_emision; crea el recordatorio automático" }
         institucion_emisora: { type: string, maxLength: 150 }
         etiquetas: { type: string, description: 'Lista de ids como texto JSON, máx. 20. Ej. "[1,2]"', example: "[1,2]" }
 
@@ -2102,7 +2245,7 @@ components:
         tipo: { $ref: "#/components/schemas/TipoMovimiento" }
         concepto: { type: string }
         descripcion: { type: string, nullable: true }
-        monto: { type: number, example: 1234.5, description: Mayor a 0, máximo 2 decimales }
+        monto: { type: number, example: 1234.5, description: "Mayor a 0, máximo 2 decimales" }
         moneda: { type: string, example: MXN }
         fecha: { type: string, format: date }
         metodo_pago: { type: string, nullable: true }
@@ -2136,11 +2279,11 @@ components:
           type: number
           exclusiveMinimum: true
           minimum: 0
-          description: Hasta 12 dígitos enteros y 2 decimales. Sin comas. También se acepta como texto numérico.
-        fecha: { type: string, format: date, description: Por defecto, hoy en la zona del perfil }
+          description: "Hasta 12 dígitos enteros y 2 decimales. Sin comas. También se acepta como texto numérico."
+        fecha: { type: string, format: date, description: "Por defecto, hoy en la zona del perfil" }
         descripcion: { type: string, maxLength: 1000, nullable: true }
-        categoria_id: { type: integer, minimum: 1, nullable: true, description: Del usuario, activa y del mismo tipo }
-        documento_id: { type: integer, minimum: 1, nullable: true, description: Comprobante; documento existente del usuario }
+        categoria_id: { type: integer, minimum: 1, nullable: true, description: "Del usuario, activa y del mismo tipo" }
+        documento_id: { type: integer, minimum: 1, nullable: true, description: "Comprobante; documento existente del usuario" }
         metodo_pago: { type: string, maxLength: 50, nullable: true }
         es_recurrente: { type: boolean, default: false }
 
@@ -2248,8 +2391,8 @@ components:
         regla_id: { type: integer, minimum: 1 }
         periodo: { $ref: "#/components/schemas/PeriodoCalculo" }
         anio: { type: integer, minimum: 2000, maximum: 2100 }
-        mes: { type: integer, minimum: 1, maximum: 12, description: Obligatorio si el periodo es mensual }
-        nombre: { type: string, maxLength: 120, nullable: true, description: Por defecto, `{regla} – {periodo}` }
+             mes: { type: integer, minimum: 1, maximum: 12, description: Obligatorio si el periodo es mensual; se ignora si es anual }
+        nombre: { type: string, maxLength: 120, nullable: true, description: "Por defecto, `{regla} – {periodo}`" }
 
     AvisoFiscal:
       type: string
@@ -2322,3 +2465,120 @@ components:
         calculo: { $ref: "#/components/schemas/CalculoDetalle" }
         guardado: { type: boolean, enum: [false] }
         aviso: { $ref: "#/components/schemas/AvisoFiscal" }
+
+    # ---------- Fichas ----------
+    DatosAdicionales:
+      type: object
+      description: |
+        Pares nombre-valor de texto libre (p. ej. Agente: Juan Pérez). Máx. 20 datos;
+        el nombre admite hasta 50 caracteres y el valor hasta 300.
+      maxProperties: 20
+      additionalProperties: { type: string, maxLength: 300 }
+      example: { Agente: Juan Pérez, Cobertura: Amplia }
+
+    FichaBase:
+      type: object
+      properties:
+        id: { type: integer }
+        documento_id: { type: integer, nullable: true }
+        nombre: { type: string }
+        tipo: { type: string, description: Siempre en minúsculas, example: poliza }
+        numero_referencia: { type: string, nullable: true, description: Póliza, contrato o folio }
+        institucion_emisora: { type: string, nullable: true }
+        telefono_contacto: { type: string, nullable: true }
+        sitio_web: { type: string, nullable: true }
+        datos_adicionales: { $ref: "#/components/schemas/DatosAdicionales" }
+        tiene_notas: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    FichaResumen:
+      allOf:
+        - $ref: "#/components/schemas/FichaBase"
+        - type: object
+          properties:
+            documento:
+              type: object
+              nullable: true
+              properties:
+                id: { type: integer }
+                nombre: { type: string }
+
+    FichaDetalle:
+      allOf:
+        - $ref: "#/components/schemas/FichaBase"
+        - type: object
+          properties:
+            notas_privadas:
+              type: string
+              nullable: true
+              description: Descifradas al leer; null si no hay nota o no se pudo descifrar.
+            documento:
+              type: object
+              nullable: true
+              properties:
+                id: { type: integer }
+                nombre: { type: string }
+                categoria: { $ref: "#/components/schemas/SlugCategoria" }
+                fecha_emision: { type: string, format: date, nullable: true }
+                fecha_vencimiento: { type: string, format: date, nullable: true }
+                estado: { $ref: "#/components/schemas/EstadoDocumento" }
+            tareas:
+              type: array
+              description: Tareas del documento vinculado, sin las canceladas (máx. 20; por fecha límite).
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  titulo: { type: string }
+                  estado: { $ref: "#/components/schemas/EstadoTarea" }
+                  prioridad: { $ref: "#/components/schemas/PrioridadTarea" }
+                  fecha_limite: { type: string, format: date, nullable: true }
+            recordatorios:
+              type: array
+              description: Recordatorios activos del documento vinculado (máx. 20; por fecha del evento).
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  titulo: { type: string }
+                  tipo: { $ref: "#/components/schemas/TipoRecordatorio" }
+                  fecha_evento: { type: string, format: date }
+
+    CrearFicha:
+      type: object
+      required: [nombre]
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 150 }
+        tipo: { type: string, minLength: 1, maxLength: 40, default: general, description: Se guarda en minúsculas }
+        numero_referencia: { type: string, maxLength: 100, nullable: true }
+        institucion_emisora: { type: string, maxLength: 150, nullable: true }
+        telefono_contacto: { type: string, pattern: '^[+\d][\d\s().-]{5,29}$', nullable: true }
+        sitio_web:
+          type: string
+          maxLength: 300
+          nullable: true
+          description: "Si falta el protocolo se agrega `https://`. Solo http(s) y con dominio (con punto)."
+        notas_privadas: { type: string, maxLength: 5000, nullable: true, description: Se guardan cifradas }
+        datos_adicionales: { $ref: "#/components/schemas/DatosAdicionales" }
+        documento_id: { type: integer, minimum: 1, nullable: true, description: Debe ser un documento del usuario }
+
+    ActualizarFicha:
+      type: object
+      minProperties: 1
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 150 }
+        tipo: { type: string, minLength: 1, maxLength: 40 }
+        numero_referencia: { type: string, maxLength: 100, nullable: true }
+        institucion_emisora: { type: string, maxLength: 150, nullable: true }
+        telefono_contacto: { type: string, pattern: '^[+\d][\d\s().-]{5,29}$', nullable: true }
+        sitio_web: { type: string, maxLength: 300, nullable: true }
+        notas_privadas: { type: string, maxLength: 5000, nullable: true }
+        datos_adicionales: { allOf: [ { $ref: "#/components/schemas/DatosAdicionales" } ], nullable: true }
+        documento_id: { type: integer, minimum: 1, nullable: true }
+
+    RespuestaFicha:
+      type: object
+      properties:
+        mensaje: { type: string }
+        ficha: { $ref: "#/components/schemas/FichaDetalle" }

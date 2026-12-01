@@ -15,6 +15,7 @@ import categoriasFinancierasRoutes from './categoriasFinancieras.routes.js';
 import movimientosRoutes from './movimientos.routes.js';
 import calculosRoutes from './calculos.routes.js';
 import reglasImpuestosRoutes from './reglasImpuestos.routes.js';
+import fichasRoutes from './fichas.routes.js';
 
 const api = Router();
 
@@ -33,6 +34,7 @@ api.use('/categorias-financieras', categoriasFinancierasRoutes);
 api.use('/movimientos', movimientosRoutes);
 api.use('/reglas-impuestos', reglasImpuestosRoutes);
 api.use('/calculos', calculosRoutes);
+api.use('/fichas', fichasRoutes);
 api.use('/archivos', archivosRoutes);
 
 export default api;

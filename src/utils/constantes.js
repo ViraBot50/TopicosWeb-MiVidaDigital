@@ -61,3 +61,5 @@ export const REGLAS_IMPUESTOS_DEFECTO = [
     },
   },
 ];
+
+export const ETIQUETAS_DEFECTO = ['Importante', 'Seguro', 'Por renovar', 'Original'];

@@ -2,6 +2,24 @@ import supabase from '../config/supabase.js';
 import { Errores } from '../errors/AppError.js';
 import { escaparLike } from '../utils/db.js';
 
+import { ETIQUETAS_DEFECTO } from '../utils/constantes.js';
+
+// Solo si el usuario no tiene NINGUNA etiqueta.
+async function sembrarSiVacio(userId) {
+  const { count, error } = await supabase
+    .from('etiquetas').select('id', { count: 'exact', head: true }).eq('user_id', userId);
+  if (error) throw Errores.baseDatos(error);
+  if (count > 0) return;
+
+  const { error: errorSemilla } = await supabase
+    .from('etiquetas')
+    .upsert(
+      ETIQUETAS_DEFECTO.map((nombre) => ({ user_id: userId, nombre })),
+      { onConflict: 'user_id,nombre', ignoreDuplicates: true }
+    );
+  if (errorSemilla) throw Errores.baseDatos(errorSemilla);
+}
+
 const COLUMNAS = 'id,nombre,created_at';
 
 // La restricción única distingue mayúsculas; aquí se evita "Seguro" y "seguro".
@@ -20,6 +38,7 @@ async function asegurarNombreLibre(userId, nombre, exceptoId) {
 }
 
 export async function listarEtiquetas(userId) {
+  await sembrarSiVacio(userId);
   const { data, error } = await supabase
     .from('etiquetas')
     .select(COLUMNAS)
