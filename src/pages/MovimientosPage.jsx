@@ -22,6 +22,10 @@ import {
 
 import FormularioMovimiento from '../components/movimientos/FormularioMovimiento';
 import ListaMovimientos from '../components/movimientos/ListaMovimientos';
+import { 
+  listarDocumentos,
+  descargarDocumento,
+} from '../api/documentos';
 
 function formatoMoneda(valor) {
   return new Intl.NumberFormat('es-MX', {
@@ -30,9 +34,31 @@ function formatoMoneda(valor) {
   }).format(Number(valor) || 0);
 }
 
+
+async function listarTodosLosDocumentos() {
+  const documentos = [];
+  const limite = 100;
+  let offset = 0;
+  let total = 0;
+
+  do {
+    const respuesta = await listarDocumentos({ limit: limite, offset });
+
+    documentos.push(...(respuesta.documentos ?? []));
+    total = respuesta.paginacion?.total ?? documentos.length;
+    offset += limite;
+  } while (offset < total);
+
+  return documentos;
+}
+
 function MovimientosPage() {
+  const [descargandoDocumentoId, setDescargandoDocumentoId] = useState(null);
+  const [exportandoCSV, setExportandoCSV] = useState(false);
   const [movimientos, setMovimientos] = useState([]);
   const [categorias, setCategorias] = useState([]);
+  const [documentos, setDocumentos] = useState([]);
+  const [cargandoDocumentos, setCargandoDocumentos] = useState(false);
   const [paginacion, setPaginacion] = useState(null);
 
   const [cargando, setCargando] = useState(true);
@@ -43,24 +69,42 @@ function MovimientosPage() {
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
   const [movimientoEditar, setMovimientoEditar] = useState(null);
 
-  async function descargarCSV() {
+
+  async function descargarComprobante(documento) {
+    setError('');
+    setDescargandoDocumentoId(documento.id);
+
     try {
-        setError('');
-
-        const blob = await exportarMovimientos();
-        const url = window.URL.createObjectURL(blob);
-        const enlace = document.createElement('a');
-
-        enlace.href = url;
-        enlace.download = 'mis-movimientos.csv';
-
-        document.body.appendChild(enlace);
-        enlace.click();
-        enlace.remove();
-
-        window.URL.revokeObjectURL(url);
+      await descargarDocumento(documento.id, documento.nombre);
     } catch (err) {
-        setError(err.message || 'No se pudo descargar el archivo CSV.');
+      setError(err.message || 'No se pudo descargar el comprobante.');
+    } finally {
+      setDescargandoDocumentoId(null);
+    }
+  }
+
+  async function descargarCSV() {
+    setExportandoCSV(true);
+
+    try {
+      setError('');
+
+      const blob = await exportarMovimientos();
+      const url = window.URL.createObjectURL(blob);
+      const enlace = document.createElement('a');
+
+      enlace.href = url;
+      enlace.download = 'mis-movimientos.csv';
+
+      document.body.appendChild(enlace);
+      enlace.click();
+      enlace.remove();
+
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message || 'No se pudo descargar el archivo CSV.');
+    } finally {
+      setExportandoCSV(false);
     }
   }
 
@@ -75,21 +119,27 @@ function MovimientosPage() {
   });
 
   const cargarDatos = useCallback(async () => {
+    setCargandoDocumentos(true);
     setCargando(true);
     setError('');
 
     try {
-      const [respuestaMovimientos, respuestaCategorias] = await Promise.all([
+      const [respuestaMovimientos, respuestaCategorias, respuestaDocumentos] =
+      await Promise.all([
         listarMovimientos(filtros),
         listarCategoriasFinancieras({ activa: true }),
+        listarTodosLosDocumentos(),
       ]);
 
-      setMovimientos(respuestaMovimientos.movimientos ?? []);
-      setPaginacion(respuestaMovimientos.paginacion ?? null);
-      setCategorias(respuestaCategorias.categorias ?? []);
+    setMovimientos(respuestaMovimientos.movimientos ?? []);
+    setPaginacion(respuestaMovimientos.paginacion ?? null);
+    setCategorias(respuestaCategorias.categorias ?? []);
+    setDocumentos(respuestaDocumentos);
     } catch (err) {
       setError(err.message || 'No se pudieron cargar los movimientos.');
     } finally {
+      setCargando(false);
+      setCargandoDocumentos(false);
       setCargando(false);
     }
   }, [filtros]);
@@ -217,11 +267,15 @@ function MovimientosPage() {
 
         <button
             type="button"
+            disabled={exportandoCSV}
             onClick={descargarCSV}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-            <Download size={18} />
-            Exportar CSV
+            <Download
+              size={16}
+              className={exportandoCSV ? 'animate-spin' : ''}
+            />
+            {exportandoCSV ? 'Exportando...' : 'Exportar CSV'}
         </button>
       </div>
 
@@ -242,6 +296,8 @@ function MovimientosPage() {
         <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
           <FormularioMovimiento
             categorias={categorias}
+            documentos={documentos}
+            cargandoDocumentos={cargandoDocumentos}
             movimiento={movimientoEditar}
             onGuardar={guardar}
             onCancelar={cancelarFormulario}
@@ -389,6 +445,8 @@ function MovimientosPage() {
           cargando={cargando}
           onEditar={editar}
           onEliminar={eliminar}
+          onDescargarDocumento={descargarComprobante}
+          descargandoDocumentoId={descargandoDocumentoId}
         />
 
         {paginacion && paginacion.total > 0 && (

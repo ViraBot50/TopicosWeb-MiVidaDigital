@@ -27,6 +27,7 @@ function formatearFecha(fecha) {
 function ListaDocumentos({
   documentos = [],
   cargando = false,
+  descargandoId = null,
   onActualizar,
   onDescargar,
   onEliminar,
@@ -136,9 +137,35 @@ function ListaDocumentos({
                         <button
                           type="button"
                           onClick={() => onDescargar(documento)}
-                          className="rounded-md bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
+                          disabled={descargandoId === documento.id}
+                          className="inline-flex min-w-[100px] items-center justify-center gap-2 rounded-md bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100 disabled:cursor-wait disabled:opacity-60 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
                         >
-                          Descargar
+                          {descargandoId === documento.id ? (
+                            <>
+                              <svg
+                                className="h-3.5 w-3.5 animate-spin"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                              >
+                                <circle
+                                  className="opacity-25"
+                                  cx="12"
+                                  cy="12"
+                                  r="10"
+                                  stroke="currentColor"
+                                  strokeWidth="4"
+                                />
+                                <path
+                                  className="opacity-75"
+                                  fill="currentColor"
+                                  d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                                />
+                              </svg>
+                              Descargando...
+                            </>
+                          ) : (
+                            'Descargar'
+                          )}
                         </button>
 
                         <button

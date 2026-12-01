@@ -1,19 +1,27 @@
+import { useState } from 'react';
 import {
   Cloud,
   CheckCircle2,
   ExternalLink,
   Unplug,
+  RefreshCw,
 } from 'lucide-react';
 
 import { desconectarDrive, urlConectarDrive } from '../api/drive';
 
 function DriveConexion({ drive, onCambio, onError }) {
+  const [conectando, setConectando] = useState(false);
+  const [desconectando, setDesconectando] = useState(false);
   async function desconectar() {
+    setDesconectando(true);
+
     try {
       await desconectarDrive();
       await onCambio();
     } catch (error) {
       onError(error.message);
+    } finally {
+      setDesconectando(false);
     }
   }
 
@@ -49,13 +57,27 @@ function DriveConexion({ drive, onCambio, onError }) {
             </div>
           </div>
 
-          <a
-            href={urlConectarDrive()}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20"
+          <button
+            type="button"
+            disabled={conectando}
+            onClick={() => {
+              setConectando(true);
+              window.location.href = urlConectarDrive();
+            }}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-70"
           >
-            Conectar Google Drive
-            <ExternalLink size={17} />
-          </a>
+            {conectando ? (
+              <>
+                <RefreshCw size={17} className="animate-spin" />
+                Conectando...
+              </>
+            ) : (
+              <>
+                Conectar Google Drive
+                <ExternalLink size={17} />
+              </>
+            )}
+          </button>
         </div>
       </section>
     );
@@ -95,10 +117,20 @@ function DriveConexion({ drive, onCambio, onError }) {
         <button
           type="button"
           onClick={desconectar}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-5 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/50 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/40"
+          disabled={desconectando}
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-5 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-wait disabled:opacity-60 dark:border-red-900/50 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/40"
         >
-          <Unplug size={17} />
-          Desconectar
+          {desconectando ? (
+            <>
+              <RefreshCw size={17} className="animate-spin" />
+              Desconectando...
+            </>
+          ) : (
+            <>
+              <Unplug size={17} />
+              Desconectar
+            </>
+          )}
         </button>
       </div>
     </section>

@@ -7,6 +7,9 @@ import {
   Repeat,
   Wallet,
   Receipt,
+  FileText,
+  Download,
+  LoaderCircle,
 } from 'lucide-react';
 
 function formatoMoneda(valor) {
@@ -29,6 +32,8 @@ function ListaMovimientos({
   cargando,
   onEditar,
   onEliminar,
+  onDescargarDocumento,
+  descargandoDocumentoId,
 }) {
   if (cargando) {
     return (
@@ -113,6 +118,39 @@ function ListaMovimientos({
                       {movimiento.descripcion}
                     </p>
                   )}
+
+                  <div className="mt-3">
+                    {movimiento.documento ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-green-700 dark:text-green-400">
+                          <FileText size={14} />
+                          {movimiento.documento.nombre}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => onDescargarDocumento(movimiento.documento)}
+                          disabled={descargandoDocumentoId === movimiento.documento.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-medium text-blue-600 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-900 dark:text-blue-400 dark:hover:bg-blue-950/30"
+                        >
+                          {descargandoDocumentoId === movimiento.documento.id ? (
+                            <LoaderCircle size={14} className="animate-spin" />
+                          ) : (
+                            <Download size={14} />
+                          )}
+
+                          {descargandoDocumentoId === movimiento.documento.id
+                            ? 'Descargando...'
+                            : 'Descargar comprobante'}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-gray-400 dark:text-gray-500">
+                        Sin comprobante
+                      </span>
+                    )}
+                  </div>
+
                 </div>
               </div>
 

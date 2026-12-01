@@ -19,6 +19,7 @@ const formularioInicial = {
   categoria_id: '',
   metodo_pago: '',
   es_recurrente: false,
+  documento_id: '',
 };
 
 function FormularioMovimiento({
@@ -27,6 +28,8 @@ function FormularioMovimiento({
   onGuardar,
   onCancelar,
   guardando,
+  documentos = [],
+ cargandoDocumentos = false,
 }) {
   const [formulario, setFormulario] = useState(formularioInicial);
 
@@ -43,6 +46,9 @@ function FormularioMovimiento({
           : '',
         metodo_pago: movimiento.metodo_pago || '',
         es_recurrente: Boolean(movimiento.es_recurrente),
+        documento_id: movimiento.documento_id
+        ? String(movimiento.documento_id)
+        : '',
       });
     } else {
       setFormulario(formularioInicial);
@@ -83,6 +89,9 @@ function FormularioMovimiento({
         : null,
       metodo_pago: formulario.metodo_pago || null,
       es_recurrente: formulario.es_recurrente,
+      documento_id: formulario.documento_id
+      ? Number(formulario.documento_id)
+      : null,
     };
 
     const correcto = await onGuardar(datos);
@@ -247,6 +256,47 @@ function FormularioMovimiento({
         </div>
 
         <div className="sm:col-span-2">
+          
+          <div className="sm:col-span-2">
+            <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+              Documento de respaldo (opcional)
+            </label>
+
+            <select
+              value={formulario.documento_id}
+              onChange={(e) => cambiarCampo('documento_id', e.target.value)}
+              disabled={cargandoDocumentos}
+              className={clasesInput}
+            >
+              <option value="">
+                Sin documento de respaldo
+              </option>
+
+              {documentos.map((documento) => (
+                <option key={documento.id} value={documento.id}>
+                  {documento.nombre}
+                </option>
+              ))}
+            </select>
+
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Selecciona un documento que ya tengas guardado en tu Bóveda Digital.
+            </p>
+
+            {!cargandoDocumentos && documentos.length === 0 && (
+              <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                No tienes documentos disponibles. Puedes registrar el movimiento sin comprobante.
+              </p>
+            )}
+
+            {cargandoDocumentos && (
+              <p className="mt-1 text-xs text-gray-500">
+                Cargando documentos...
+              </p>
+            )}
+          </div>
+
+          
           <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
             Descripción
           </label>

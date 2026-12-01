@@ -1,30 +1,27 @@
 import { CalendarDays, Clock3 } from 'lucide-react';
 
-const activities = [
-  {
-    title: 'Revisar documentos personales',
-    category: 'Documentos',
-    date: 'Hoy',
-    time: '16:00',
-    color: 'bg-blue-500',
-  },
-  {
-    title: 'Consultar obligaciones fiscales',
-    category: 'Finanzas',
-    date: 'Mañana',
-    time: '10:30',
-    color: 'bg-emerald-500',
-  },
-  {
-    title: 'Actualizar información personal',
-    category: 'Personal',
-    date: '28 Nov',
-    time: '12:00',
-    color: 'bg-violet-500',
-  },
-];
+function formatoFecha(fecha) {
+  if (!fecha) return '';
 
-function UpcomingTasks() {
+  const [anio, mes, dia] = fecha.split('T')[0].split('-').map(Number);
+  const fechaActividad = new Date(anio, mes - 1, dia);
+  const hoy = new Date();
+  hoy.setHours(0, 0, 0, 0);
+
+  const manana = new Date(hoy);
+  manana.setDate(manana.getDate() + 1);
+
+  if (fechaActividad.getTime() === hoy.getTime()) return 'Hoy';
+  if (fechaActividad.getTime() === manana.getTime()) return 'Mañana';
+
+  return fechaActividad.toLocaleDateString('es-MX', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function UpcomingTasks({ actividades = [], cargando = false }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-950">
       <div className="mb-6 flex items-center justify-between">
@@ -37,38 +34,58 @@ function UpcomingTasks() {
           </p>
         </div>
 
-        <CalendarDays className="text-emerald-600 dark:text-emerald-400" size={21} />
+        <CalendarDays
+          className="text-emerald-600 dark:text-emerald-400"
+          size={21}
+        />
       </div>
 
-      <div className="space-y-5">
-        {activities.map((activity, index) => (
-          <div key={index} className="flex items-start gap-4">
-            <div className={`mt-1 h-10 w-1 rounded-full ${activity.color}`} />
+      {cargando ? (
+        <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500 dark:text-slate-400">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-emerald-600" />
+          Cargando actividades...
+        </div>
+      ) : actividades.length === 0 ? (
+        <div className="py-8 text-center">
+          <CalendarDays
+            size={30}
+            className="mx-auto text-slate-300 dark:text-slate-600"
+          />
+          <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">
+            No tienes actividades próximas
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Tus tareas y recordatorios aparecerán aquí.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {actividades.map((actividad) => (
+            <div key={actividad.id} className="flex items-start gap-4">
+              <div
+                className={`mt-1 h-10 w-1 rounded-full ${actividad.color}`}
+              />
 
-            <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                {activity.title}
-              </h4>
+              <div className="min-w-0 flex-1">
+                <h4 className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {actividad.titulo}
+                </h4>
 
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {activity.category}
-              </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {actividad.categoria}
+                </p>
 
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1">
-                  <CalendarDays size={13} />
-                  {activity.date}
-                </span>
-
-                <span className="flex items-center gap-1">
-                  <Clock3 size={13} />
-                  {activity.time}
-                </span>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1">
+                    <CalendarDays size={13} />
+                    {formatoFecha(actividad.fecha)}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

@@ -16,6 +16,7 @@ import DriveConexion from '../components/DriveConexion.jsx';
 import SubirDocumento from '../components/SubirDocumento.jsx';
 import ListaDocumentos from '../components/ListaDocumentos.jsx';
 import FiltrosDocumentos from '../components/FiltrosDocumentos.jsx';
+import GestionEtiquetas from '../components/etiquetas/GestionEtiquetas.jsx';
 
 const FILTROS_INICIALES = {
   q: '',
@@ -40,6 +41,7 @@ function ArchivosPage() {
   const [total, setTotal] = useState(0);
 
   const [cargando, setCargando] = useState(true);
+  const [descargandoId, setDescargandoId] = useState(null);
   const [mensaje, setMensaje] = useState('');
   const [error, setError] = useState('');
 
@@ -144,6 +146,7 @@ function ArchivosPage() {
   async function descargar(documento) {
     setMensaje('');
     setError('');
+    setDescargandoId(documento.id);
 
     try {
       await descargarDocumento(
@@ -154,6 +157,8 @@ function ArchivosPage() {
       if (fallo.status !== 401) {
         manejarError(fallo);
       }
+    } finally {
+      setDescargandoId(null);
     }
   }
 
@@ -237,6 +242,12 @@ function ArchivosPage() {
         onError={setError}
       />
 
+      <GestionEtiquetas
+        etiquetas={etiquetas}
+        onActualizar={cargarCatalogos}
+        onError={setError}
+      />
+
       <SubirDocumento
         onSubir={subir}
         deshabilitado={!drive.conectado}
@@ -254,6 +265,7 @@ function ArchivosPage() {
       <ListaDocumentos
         documentos={documentos}
         cargando={cargando}
+        descargandoId={descargandoId}
         onActualizar={cargarDocumentos}
         onDescargar={descargar}
         onEliminar={eliminar}
