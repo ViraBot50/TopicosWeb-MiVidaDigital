@@ -73,7 +73,7 @@ tags:
   - name: Perfil
   - name: Categorías
   - name: Etiquetas
-      description: Las etiquetas son privadas de cada usuario; un usuario no ve las de otro.
+    description: Las etiquetas son privadas de cada usuario; un usuario no ve las de otro.
   - name: Documentos
   - name: Recordatorios
   - name: Notificaciones
@@ -1045,7 +1045,8 @@ paths:
     delete:
       tags: [Categorías financieras]
       summary: Elimina una categoría financiera
-      description: Si tiene movimientos responde 409 CONFLICTO; en ese caso se desactiva con `PATCH` (`activa: false`).
+      description: | 
+        Si tiene movimientos responde 409 CONFLICTO; en ese caso se desactiva con `PATCH` (`activa: false`).
       responses:
         "200":
           description: Eliminada
@@ -1353,7 +1354,8 @@ paths:
     post:
       tags: [Cálculos]
       summary: Calcula sin guardar
-      description: Igual que `POST /api/calculos`, pero no guarda nada: `id` y `created_at` vienen en null y `guardado` es false.
+      description: | 
+      | Igual que `POST /api/calculos`, pero no guarda nada: `id` y `created_at` vienen en null y `guardado` es false.
       requestBody:
         required: true
         content:
@@ -2391,7 +2393,7 @@ components:
         regla_id: { type: integer, minimum: 1 }
         periodo: { $ref: "#/components/schemas/PeriodoCalculo" }
         anio: { type: integer, minimum: 2000, maximum: 2100 }
-             mes: { type: integer, minimum: 1, maximum: 12, description: Obligatorio si el periodo es mensual; se ignora si es anual }
+        mes: { type: integer, minimum: 1, maximum: 12, description: Obligatorio si el periodo es mensual; se ignora si es anual }
         nombre: { type: string, maxLength: 120, nullable: true, description: "Por defecto, `{regla} – {periodo}`" }
 
     AvisoFiscal:
