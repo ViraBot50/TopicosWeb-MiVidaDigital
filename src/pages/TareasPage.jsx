@@ -18,6 +18,10 @@ import {
 
 import FormularioTarea from '../components/tareas/FormularioTarea';
 import ListaTareas from '../components/tareas/ListaTareas';
+import {
+  listarDocumentos,
+  descargarDocumento,
+} from '../api/documentos';
 
 const LIMITE = 10;
 
@@ -27,10 +31,12 @@ const FORMULARIO_VACIO = {
   prioridad: 'media',
   estado: 'pendiente',
   fecha_limite: '',
+  documento_id: '',
 };
 
 function TareasPage() {
   const [tareas, setTareas] = useState([]);
+  const [documentos, setDocumentos] = useState([]);
   const [paginacion, setPaginacion] = useState({});
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
@@ -77,6 +83,26 @@ function TareasPage() {
     cargarTareas(0);
   }, [filtros, orden]);
 
+  useEffect(() => {
+    async function cargarDocumentos() {
+      try {
+        const respuesta = await listarDocumentos({
+          limit: 100,
+          offset: 0,
+          orden: 'nombre',
+        });
+
+        setDocumentos(respuesta.documentos ?? []);
+      } catch (err) {
+        if (err?.status !== 401) {
+          setDocumentos([]);
+        }
+      }
+    }
+
+    cargarDocumentos();
+  }, []);
+
   function actualizarFiltro(campo, valor) {
     setFiltros((actuales) => ({
       ...actuales,
@@ -113,6 +139,9 @@ function TareasPage() {
       fecha_limite: tarea.fecha_limite
         ? tarea.fecha_limite.slice(0, 10)
         : '',
+      documento_id: String(
+        tarea.documento_id ?? tarea.documento?.id ?? ''
+      ),
     });
     setError('');
     setMensaje('');
@@ -137,6 +166,9 @@ function TareasPage() {
         prioridad: formularioEdicion.prioridad,
         estado: formularioEdicion.estado,
         fecha_limite: formularioEdicion.fecha_limite || null,
+        documento_id: formularioEdicion.documento_id
+          ? Number(formularioEdicion.documento_id)
+          : null,
       });
 
       setTareaEditando(null);
@@ -146,6 +178,29 @@ function TareasPage() {
       setError(err.message || 'No se pudo actualizar la tarea.');
     } finally {
       setGuardando(false);
+    }
+  }
+
+  async function descargarDocumentoTarea(tarea) {
+    const documentoId = tarea.documento_id ?? tarea.documento?.id;
+
+    if (!documentoId) {
+      setError('Esta tarea no tiene un documento relacionado.');
+      return;
+    }
+
+    setError('');
+    setMensaje('');
+
+    try {
+      await descargarDocumento(
+        documentoId,
+        tarea.documento?.nombre
+      );
+
+      setMensaje('La descarga del documento comenzó correctamente.');
+    } catch (err) {
+      setError(err.message || 'No se pudo descargar el documento.');
     }
   }
 
@@ -242,7 +297,8 @@ function TareasPage() {
 
       <FormularioTarea
         onGuardar={guardarNuevaTarea}
-        deshabilitado={guardando}
+        guardando={guardando}
+        documentos={documentos}
       />
 
       <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -319,6 +375,7 @@ function TareasPage() {
         onEditar={abrirEdicion}
         onEliminar={borrarTarea}
         onCambiarEstado={cambiarEstado}
+        onDescargarDocumento={descargarDocumentoTarea}
       />
 
       <div className="flex items-center justify-between gap-3">
@@ -461,6 +518,32 @@ function TareasPage() {
                   }
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Documento relacionado
+                </label>
+                <select
+                  value={formularioEdicion.documento_id}
+                  onChange={(e) =>
+                    setFormularioEdicion({
+                      ...formularioEdicion,
+                      documento_id: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  <option value="">Sin documento relacionado</option>
+                  {documentos.map((documento) => (
+                    <option key={documento.id} value={documento.id}>
+                      {documento.nombre}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Puedes cambiar el documento o quitar la relación.
+                </p>
               </div>
 
               <div className="flex justify-end gap-3 pt-2">

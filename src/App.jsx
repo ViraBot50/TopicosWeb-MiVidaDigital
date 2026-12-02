@@ -17,6 +17,7 @@ import CalendarioPage from './pages/CalendarioPage';
 import TareasPage from './pages/TareasPage';
 import CalculadoraPage from './pages/CalculadoraPage';
 import MovimientosPage from './pages/MovimientosPage';
+import InformacionPage from './pages/InformacionPage';
 
 function AppContent() {
   const { estado } = useAuth();
@@ -72,10 +73,7 @@ function AppContent() {
           element={<TareasPage />}
         />
 
-        <Route
-          path="/informacion"
-          element={<ComingSoon title="Información" />}
-        />
+        <Route path="/informacion" element={<InformacionPage />} />
 
         <Route
           path="/configuracion"

@@ -7,9 +7,10 @@ const FORMULARIO_INICIAL = {
   prioridad: 'media',
   estado: 'pendiente',
   fecha_limite: '',
+  documento_id: '',
 };
 
-function FormularioTarea({ onGuardar, guardando }) {
+function FormularioTarea({ onGuardar, guardando, documentos = [] }) {
   const [datos, setDatos] = useState(FORMULARIO_INICIAL);
 
   function cambiarCampo(campo, valor) {
@@ -29,12 +30,18 @@ function FormularioTarea({ onGuardar, guardando }) {
       titulo: datos.titulo.trim(),
       descripcion: datos.descripcion.trim() || null,
       fecha_limite: datos.fecha_limite || null,
+      documento_id: datos.documento_id
+        ? Number(datos.documento_id)
+        : null,
     });
 
     if (exito) {
       setDatos(FORMULARIO_INICIAL);
     }
   }
+
+  const claseCampo =
+    'w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800">
@@ -64,7 +71,7 @@ function FormularioTarea({ onGuardar, guardando }) {
             value={datos.titulo}
             onChange={(e) => cambiarCampo('titulo', e.target.value)}
             placeholder="Ej. Renovar seguro del automóvil"
-            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+            className={claseCampo}
           />
         </div>
 
@@ -78,7 +85,7 @@ function FormularioTarea({ onGuardar, guardando }) {
             value={datos.descripcion}
             onChange={(e) => cambiarCampo('descripcion', e.target.value)}
             placeholder="Detalles adicionales de la tarea..."
-            className="w-full resize-y rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+            className={`${claseCampo} resize-y`}
           />
         </div>
 
@@ -90,7 +97,7 @@ function FormularioTarea({ onGuardar, guardando }) {
             <select
               value={datos.prioridad}
               onChange={(e) => cambiarCampo('prioridad', e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              className={claseCampo}
             >
               <option value="baja">Baja</option>
               <option value="media">Media</option>
@@ -106,7 +113,7 @@ function FormularioTarea({ onGuardar, guardando }) {
             <select
               value={datos.estado}
               onChange={(e) => cambiarCampo('estado', e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              className={claseCampo}
             >
               <option value="pendiente">Pendiente</option>
               <option value="en_progreso">En progreso</option>
@@ -122,9 +129,30 @@ function FormularioTarea({ onGuardar, guardando }) {
               type="date"
               value={datos.fecha_limite}
               onChange={(e) => cambiarCampo('fecha_limite', e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              className={claseCampo}
             />
           </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-200">
+            Documento relacionado
+          </label>
+          <select
+            value={datos.documento_id}
+            onChange={(e) => cambiarCampo('documento_id', e.target.value)}
+            className={claseCampo}
+          >
+            <option value="">Sin documento relacionado</option>
+            {documentos.map((documento) => (
+              <option key={documento.id} value={documento.id}>
+                {documento.nombre}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Opcional. Puedes vincular un documento que ya hayas registrado.
+          </p>
         </div>
 
         <div className="flex justify-end pt-2">
