@@ -56,6 +56,7 @@ function ListaTareas({
   onEliminar,
   onCambiarEstado,
   onDescargarDocumento,
+  descargandoTareas = [],
 }) {
   if (cargando) {
     return (
@@ -172,12 +173,30 @@ function ListaTareas({
                       <button
                         type="button"
                         onClick={() => onDescargarDocumento(tarea)}
-                        title="Descargar documento relacionado"
-                        aria-label={`Descargar ${tarea.documento.nombre}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
+                        disabled={descargandoTareas.includes(tarea.id)}
+                        title={
+                          descargandoTareas.includes(tarea.id)
+                            ? 'Descargando documento'
+                            : 'Descargar documento relacionado'
+                        }
+                        aria-label={
+                          descargandoTareas.includes(tarea.id)
+                            ? `Descargando ${tarea.documento.nombre}`
+                            : `Descargar ${tarea.documento.nombre}`
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 disabled:cursor-wait disabled:opacity-60 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
                       >
-                        <Download size={14} />
-                        Descargar
+                        {descargandoTareas.includes(tarea.id) ? (
+                          <>
+                            <LoaderCircle size={14} className="animate-spin" />
+                            Descargando...
+                          </>
+                        ) : (
+                          <>
+                            <Download size={14} />
+                            Descargar
+                          </>
+                        )}
                       </button>
                     </div>
                   )}

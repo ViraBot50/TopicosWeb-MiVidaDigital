@@ -42,6 +42,7 @@ function TareasPage() {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  const [descargandoTareas, setDescargandoTareas] = useState([]);
 
   const [filtros, setFiltros] = useState({
     q: '',
@@ -189,8 +190,11 @@ function TareasPage() {
       return;
     }
 
+    if (descargandoTareas.includes(tarea.id)) return;
+
     setError('');
     setMensaje('');
+    setDescargandoTareas((actuales) => [...actuales, tarea.id]);
 
     try {
       await descargarDocumento(
@@ -201,6 +205,10 @@ function TareasPage() {
       setMensaje('La descarga del documento comenzó correctamente.');
     } catch (err) {
       setError(err.message || 'No se pudo descargar el documento.');
+    } finally {
+      setDescargandoTareas((actuales) =>
+        actuales.filter((id) => id !== tarea.id)
+      );
     }
   }
 
@@ -376,6 +384,7 @@ function TareasPage() {
         onEliminar={borrarTarea}
         onCambiarEstado={cambiarEstado}
         onDescargarDocumento={descargarDocumentoTarea}
+        descargandoTareas={descargandoTareas}
       />
 
       <div className="flex items-center justify-between gap-3">
